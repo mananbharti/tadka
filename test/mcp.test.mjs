@@ -6,7 +6,7 @@ let pass = 0, fail = 0; const ok = (n, c) => { c ? pass++ : (fail++, console.log
 const open = async (env = {}) => { const c = new Client({ name: 't', version: '1' }); await c.connect(new StdioClientTransport({ command: 'node', args: [bin], env: { ...process.env, ...env }, stderr: 'inherit' })); return c; };
 const call = async (c, a) => (await c.callTool({ name: 'upgrade_prompt', arguments: a })).content[0].text;
 let c = await open({ TADKA_OLLAMA_MODEL: '${user_config.ollama_model}', TADKA_OLLAMA_HOST: '' });
-ok('instructions', /Hinglish/.test(c.getInstructions()));
+ok('instructions', /any language/.test(c.getInstructions()));
 const t = (await c.listTools()).tools; ok('one tool', t.length === 1 && t[0].annotations.readOnlyHint);
 ok('two prompts', (await c.listPrompts()).prompts.length === 2);
 let r = await call(c, { idea: 'ek jet engine 3d me bana do' }); ok('kit', /THEIR WORDS\nek jet engine/.test(r) && /Machine or object/.test(r) && /x\.com/.test(r) && !/Local model/.test(r));

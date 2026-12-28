@@ -19,13 +19,15 @@ const held = { up: [
 ], skip: ['ok do it','isko thoda bada karo','is three.js better than babylon','what should i build for the hackathon','rename the file to index.html','app crash ho raha hai','make this faster',
 'kaise ho','write a leave application for college','how to deploy a website for free','remove the footer','which game engine should i learn','my website got 200 visitors today','give me 5 names for my app',
 'refactor the game loop','make a list of colleges in punjab','translate this page to hindi','can you explain this animation','run the tests','make the car red','good morning','send it','kal ka plan kya hai','make sure the api key is hidden','make a sql query for top users'] };
+let failed = 0;
 function run(name, s, show) {
   let ok = 0, n = 0, kindOk = 0, kn = 0; const bad = [];
   for (const [t, k] of s.up) { const d = decide(t); n++; if (d.action === 'upgrade') { ok++; if (k && k !== 'any') { kn++; d.kind === k ? kindOk++ : bad.push(`KIND ${t} -> ${d.kind}`); } } else bad.push(`MISSED ${t} (${d.reason})`); }
   for (const t of s.skip) { const d = decide(t); n++; d.action === 'skip' ? ok++ : bad.push(`FALSE UPGRADE ${t} (${d.reason}/${d.kind})`); }
-  console.log(`${name}: ${ok}/${n} right, kind ${kindOk}/${kn}`); if (show) bad.forEach((b) => console.log('  ' + b));
+  console.log(`${name}: ${ok}/${n} right, kind ${kindOk}/${kn}`); failed += bad.length; if (show) bad.forEach((b) => console.log('  ' + b));
 }
-run('dev', dev, true); run('held', held, process.argv.includes('--held'));
+run("dev", dev, true); run("held", held, true);
+if (failed) process.exitCode = 1;
 // Real short prompts from the collection. All asked for a build, so all should be upgraded.
 import { readFileSync, existsSync } from 'node:fs';
 if (existsSync('/tmp/corpus.json')) { const c = JSON.parse(readFileSync('/tmp/corpus.json')); const miss = c.filter((t) => decide(t).action !== 'upgrade'); console.log(`collection: ${c.length - miss.length}/${c.length} upgraded`); if (process.argv.includes('--miss')) miss.forEach((m) => console.log('  ' + m.slice(0, 110).replace(/\n/g, ' ') + ' [' + decide(m).reason + ']')); }

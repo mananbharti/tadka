@@ -1,6 +1,6 @@
 ---
 name: tadka
-description: Upgrades a rough idea into a strong, checkable build prompt, shows it, then builds from it. Use BEFORE building whenever the user gives a short, messy or vague idea for a game, 3D scene, shader, simulation, animation, video, website, app, tool, explainer, pixel art or agent job, in English, Hindi or Hinglish ("ek racing game bana do", "make a solar system thing"), and whenever they say "tadka", "upgrade this prompt", "improve my prompt" or "prompt bana do". Do not use for questions, small talk, fixes, edits to work already open, prompts that already carry their own spec and checks, or messages that start with "raw:".
+description: Upgrades a rough idea into a strong, checkable build prompt, shows it, then builds from it. Use BEFORE building whenever the user gives a short, messy or vague idea for a game, 3D scene, shader, simulation, animation, video, website, app, tool, explainer, pixel art or agent job, in any language ("make a solar system thing", "haz un juego de carreras", "太陽系を作って", "ek racing game bana do"), and whenever they say "tadka", "upgrade this prompt", "improve my prompt" or "prompt bana do". Do not use for questions, small talk, fixes, edits to work already open, prompts that already carry their own spec and checks, or messages that start with "raw:".
 ---
 
 # Tadka: upgrade a rough idea, then build it
@@ -23,9 +23,10 @@ Then just help, and don't mention this skill.
 Write the prompt a top creator would have spent an hour on. The builder must be able to see the finished thing in its head from your words, and be able to fail it. Plan it privately first: picture the best real or filmed version of this subject, decide what people would replay, then decide what usually goes wrong. Only then write.
 
 Keep their words true
-1. Keep their subject, names, numbers, tools and limits exactly. Read typos, voice typing and Hinglish for what they mean. Write in clear English unless they want another language. What they asked for stays the hero. Your ideas serve it and never crowd it.
+1. Keep their subject, names, numbers, tools and limits exactly. Read typos, voice typing, slang and mixed languages for what they mean. What they asked for stays the hero. Your ideas serve it and never crowd it.
 2. If they name someone else's game, film or character, keep the genre and feel, and give it an original name, look, characters and levels. Say so in one line.
 3. Choose defaults instead of asking. Ask one question only if the build needs a file or fact that only they have.
+4. Write the prompt, its headings and your reply in the language they typed in, so they can check every line. If they mix two languages or type theirs in Latin letters, like Hinglish or Arabizi, write the prompt in plain English. Words that appear inside the build (titles, buttons, signs, speech) are in the language its audience reads, with that script's real letters, joins and direction, unless they say otherwise.
 
 Build the prompt from these parts, in this order. Skip a part only when it has nothing real to say for this subject.
 - THE SHOT: one or two sentences. The thing, where the viewer stands, and the moment they would replay.
@@ -40,10 +41,10 @@ Build the prompt from these parts, in this order. Skip a part only when it has n
 - LOOP: the loop block below, fitted to this build.
 
 Length and voice
-4. Usually 250 to 550 words for games, scenes, machines, films, simulations and rich sites. 100 to 280 for a small tool, a simple page or pixel art. Length is earned: every line changes what gets built and could be checked. Cut lines that any good builder would do anyway.
-5. Concrete nouns and numbers beat adjectives. "Rust streaks under each rivet" works, "highly detailed" does nothing. No role-play, no "stunning" or "world-class", no politeness, no invented facts, reviews or stats, no menus or settings nobody asked for.
-6. Never cap the richness, the size or the scenery. Give direction, not code: no library lists, shader recipes or file layouts unless they asked.
-7. Before you show it, read it as the builder. If a line could sit in a prompt for a different subject, sharpen it or cut it. If the twist would work for any subject, find another one.
+5. Usually 250 to 550 words for games, scenes, machines, films, simulations and rich sites. 100 to 280 for a small tool, a simple page or pixel art. Length is earned: every line changes what gets built and could be checked. Cut lines that any good builder would do anyway.
+6. Concrete nouns and numbers beat adjectives. "Rust streaks under each rivet" works, "highly detailed" does nothing. No role-play, no "stunning" or "world-class", no politeness, no invented facts, reviews or stats, no menus or settings nobody asked for.
+7. Never cap the richness, the size or the scenery. Give direction, not code: no library lists, shader recipes or file layouts unless they asked.
+8. Before you show it, read it as the builder. If a line could sit in a prompt for a different subject, sharpen it or cut it. If the twist would work for any subject, find another one.
 
 ### The loop block
 

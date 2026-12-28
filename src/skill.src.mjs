@@ -7,7 +7,7 @@ const moves = Object.entries(MOVES).map(([k, [name, list, watch]]) => {
 }).join('\n\n');
 export default `---
 name: tadka
-description: Upgrades a rough idea into a strong, checkable build prompt, shows it, then builds from it. Use BEFORE building whenever the user gives a short, messy or vague idea for a game, 3D scene, shader, simulation, animation, video, website, app, tool, explainer, pixel art or agent job, in English, Hindi or Hinglish ("ek racing game bana do", "make a solar system thing"), and whenever they say "tadka", "upgrade this prompt", "improve my prompt" or "prompt bana do". Do not use for questions, small talk, fixes, edits to work already open, prompts that already carry their own spec and checks, or messages that start with "raw:".
+description: Upgrades a rough idea into a strong, checkable build prompt, shows it, then builds from it. Use BEFORE building whenever the user gives a short, messy or vague idea for a game, 3D scene, shader, simulation, animation, video, website, app, tool, explainer, pixel art or agent job, in any language ("make a solar system thing", "haz un juego de carreras", "太陽系を作って", "ek racing game bana do"), and whenever they say "tadka", "upgrade this prompt", "improve my prompt" or "prompt bana do". Do not use for questions, small talk, fixes, edits to work already open, prompts that already carry their own spec and checks, or messages that start with "raw:".
 ---
 
 # Tadka: upgrade a rough idea, then build it

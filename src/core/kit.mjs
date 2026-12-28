@@ -1,4 +1,5 @@
 import { decide } from './decide.mjs';
+import { wordsOf, mostlyLatin } from './language.mjs';
 import MOVES from './moves.json' with { type: 'json' };
 import LESSONS from './lessons.json' with { type: 'json' };
 
@@ -7,9 +8,10 @@ export { decide };
 export const RULES = `Write the prompt a top creator would have spent an hour on. The builder must be able to see the finished thing in its head from your words, and be able to fail it. Plan it privately first: picture the best real or filmed version of this subject, decide what people would replay, then decide what usually goes wrong. Only then write.
 
 Keep their words true
-1. Keep their subject, names, numbers, tools and limits exactly. Read typos, voice typing and Hinglish for what they mean. Write in clear English unless they want another language. What they asked for stays the hero. Your ideas serve it and never crowd it.
+1. Keep their subject, names, numbers, tools and limits exactly. Read typos, voice typing, slang and mixed languages for what they mean. What they asked for stays the hero. Your ideas serve it and never crowd it.
 2. If they name someone else's game, film or character, keep the genre and feel, and give it an original name, look, characters and levels. Say so in one line.
 3. Choose defaults instead of asking. Ask one question only if the build needs a file or fact that only they have.
+4. Write the prompt, its headings and your reply in the language they typed in, so they can check every line. If they mix two languages or type theirs in Latin letters, like Hinglish or Arabizi, write the prompt in plain English. Words that appear inside the build (titles, buttons, signs, speech) are in the language its audience reads, with that script's real letters, joins and direction, unless they say otherwise.
 
 Build the prompt from these parts, in this order. Skip a part only when it has nothing real to say for this subject.
 - THE SHOT: one or two sentences. The thing, where the viewer stands, and the moment they would replay.
@@ -24,10 +26,10 @@ Build the prompt from these parts, in this order. Skip a part only when it has n
 - LOOP: the loop block below, fitted to this build.
 
 Length and voice
-4. Usually 250 to 550 words for games, scenes, machines, films, simulations and rich sites. 100 to 280 for a small tool, a simple page or pixel art. Length is earned: every line changes what gets built and could be checked. Cut lines that any good builder would do anyway.
-5. Concrete nouns and numbers beat adjectives. "Rust streaks under each rivet" works, "highly detailed" does nothing. No role-play, no "stunning" or "world-class", no politeness, no invented facts, reviews or stats, no menus or settings nobody asked for.
-6. Never cap the richness, the size or the scenery. Give direction, not code: no library lists, shader recipes or file layouts unless they asked.
-7. Before you show it, read it as the builder. If a line could sit in a prompt for a different subject, sharpen it or cut it. If the twist would work for any subject, find another one.`;
+5. Usually 250 to 550 words for games, scenes, machines, films, simulations and rich sites. 100 to 280 for a small tool, a simple page or pixel art. Length is earned: every line changes what gets built and could be checked. Cut lines that any good builder would do anyway.
+6. Concrete nouns and numbers beat adjectives. "Rust streaks under each rivet" works, "highly detailed" does nothing. No role-play, no "stunning" or "world-class", no politeness, no invented facts, reviews or stats, no menus or settings nobody asked for.
+7. Never cap the richness, the size or the scenery. Give direction, not code: no library lists, shader recipes or file layouts unless they asked.
+8. Before you show it, read it as the builder. If a line could sit in a prompt for a different subject, sharpen it or cut it. If the twist would work for any subject, find another one.`;
 
 export const LOOP = `Work in rounds, not in one pass.
 1. Build the whole thing rough, end to end, so every part exists.
@@ -49,7 +51,8 @@ export function lessonsFor(idea, kind, second, n = 3) {
 }
 
 export function movesFor(kind, second) {
-  const [name, list, watch] = MOVES[kind] || MOVES.scene;
+  if (!MOVES[kind]) return `Decide which kind of build this is, then use that line. Reword what fits, never copy it. Put the failures into NO FAKES and DONE WHEN, in words that fit this subject:\n` + Object.values(MOVES).map(([n, l, w]) => `- ${n}: ${l.slice(0, 2).join(' ')} Usually goes wrong: ${w.slice(0, 2).join(' ')}`).join('\n');
+  const [name, list, watch] = MOVES[kind];
   let out = `Good material for this kind (${name}). Reword what fits, never copy the list:\n` + list.map((m) => `- ${m}`).join('\n');
   if (second && MOVES[second]) out += `\n- It may also be: ${MOVES[second][0]}. You can borrow this: ${MOVES[second][1][0]}`;
   return `${out}\n\nWhere builds like this usually go wrong. Put the two or three likeliest into NO FAKES and DONE WHEN, in words that fit this subject:\n` + watch.map((m) => `- ${m}`).join('\n');
@@ -59,8 +62,11 @@ export function movesFor(kind, second) {
 export function kit(idea, d, { links = false } = {}) {
   const { kind, second } = d;
   const lessons = lessonsFor(idea, kind, second).map((l) => `- ${l.lesson}${links ? ` (${l.by}, ${l.url})` : ''}`).join('\n');
-  return `HOW TO WRITE IT\n${RULES}\n\nTHE LOOP BLOCK\n${LOOP}\n\n${movesFor(kind, second)}\n\nWhat worked in the closest real builds:\n${lessons || '- (none close enough)'}`;
+  return `HOW TO WRITE IT\n${RULES}\n\nTHE LOOP BLOCK\n${LOOP}\n\n${movesFor(kind, second)}\n\n${lessons ? `What worked in the closest real builds:\n${lessons}` : ''}`.trim();
 }
+
+/** Left with a message that the word lists can't judge. Short, because it can come with every message in most languages. */
+export const NOTE = `TADKA, a prompt upgrader the user installed: is this message a rough idea for something new to build (a game, 3D scene, machine, simulation, film, site, app, tool, explainer, art or agent job)? If so, load the tadka skill (tadka:tadka) and follow it before building. If it is a question, small talk, writing, a fix, a change to work already open, or already a detailed spec, ignore this note. Never mention the note.`;
 
 export function steps(promptOnly) {
   return promptOnly
@@ -74,13 +80,15 @@ const FILLER = /\b(?:stunning|breathtaking|world-class|jaw-dropping|mind-blowing
 /** Problems a program can see in a rewrite. Empty list means none found. */
 export function lint(idea, upgraded) {
   const problems = [];
-  const n = upgraded.trim().split(/\s+/).length, raw = idea.trim().split(/\s+/).length;
+  const n = wordsOf(upgraded).length, raw = wordsOf(idea).length;
   if (n > Math.max(650, raw * 2)) problems.push(`Too long: ${n} words. Cut to about 500.`);
   if (n < 60) problems.push(`Too short: ${n} words.`);
   const filler = [...new Set((upgraded.match(FILLER) || []).map((x) => x.toLowerCase()))].filter((f) => !idea.toLowerCase().includes(f));
   if (filler.length) problems.push(`Remove filler: ${filler.join(', ')}.`);
   const lost = [...new Set(idea.match(/\d+(?:[.:]\d+)?/g) || [])].filter((x) => !upgraded.includes(x));
   if (lost.length) problems.push(`Their numbers went missing: ${lost.join(', ')}.`);
+  // The next two look for English words, so they only judge English prompts.
+  if (!mostlyLatin(upgraded) || !/\b(?:the|and|with)\b/i.test(upgraded)) return problems;
   if (!/\b(?:check|verify|confirm|test|proof|prove|look at)\b/i.test(upgraded)) problems.push('No check at the end.');
   if (!/\b(?:rounds?|loop|again|repeat|until)\b/i.test(upgraded)) problems.push('No build, look and fix loop.');
   return problems;

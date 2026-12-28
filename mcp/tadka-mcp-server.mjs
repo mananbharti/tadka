@@ -21661,6 +21661,35 @@ var StdioServerTransport = class {
   }
 };
 
+// src/core/language.mjs
+var COMMON = new Set(`the and or of to for from with without into onto over under about after before between through by as at if then than but not just only also too very more most less some any all each every other another same new old big small good bad best better first last next one two three four five six ten
+i you we they he she it my your our their his her its this that these those there here what when where who why how which whose can could should would will shall may might must do does did done am are was were be been being have has had get got go going gone want wants wanted need needs like likes let lets please pls plz thanks thank ok okay yes yeah hey hi hello bro sir
+make makes making made build builds building built create creates design draw write code run use uses using add put show tell give take turn turns keep start stop open close move play look looks looking work works working change fix update remove check find help try think know see say send set
+game world city night day light dark water fire rain snow sky sun moon star space car road house room door people person man woman kid cat dog bird fish tree hand eye head face music sound color colour red blue green black white yellow time second seconds minute minutes hour screen button text image picture video file page word name thing things stuff idea ideas style simple cool nice real fast slow full empty inside outside up down left right out off back away around where's it's i'm don't can't let's
+error bug install npm git test tests email list aa hota hoti rahe gaya diya
+app website site online phone mobile desktop computer data user users server api html css js react node python three.js webgl
+ek mujhe mera meri mere jisme hai ho ka ki ke ko aur wala wali jaisa jaisi karna chahiye kuch bhai yaar sirf bas banao banado kar karo kardo do de nahi kya kaise isko isme pe par se me mein ab toh bhi raha rahi wahan yahan tak jao`.split(/\s+/));
+var NEUTRAL = new Set("a an in on is no so me do de la le o e y i u en da di un am as at to per via for bana".split(" "));
+var segmenter = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(void 0, { granularity: "word" }) : null;
+function wordsOf(text) {
+  if (!segmenter) return text.split(/\s+/).filter(Boolean);
+  return [...segmenter.segment(text)].filter((s) => s.isWordLike).map((s) => s.segment);
+}
+var share = (text, re) => {
+  const all = text.match(new RegExp("\\p{L}", "gu")) || [];
+  return all.length ? (text.match(re) || []).length / all.length : 0;
+};
+var mostlyLatin = (text) => share(text, new RegExp("\\p{Script=Latin}", "gu")) >= 0.7;
+function beyondLists(text, known2 = () => false) {
+  if (!mostlyLatin(text)) return true;
+  const words = text.toLowerCase().match(/[\p{L}\p{M}][\p{L}\p{M}\p{N}'’.]*[\p{L}\p{M}\p{N}]|[\p{L}]/gu) || [];
+  const telling = words.filter((x) => !NEUTRAL.has(x));
+  if (!telling.length) return false;
+  const seen = telling.filter((x) => COMMON.has(x) || COMMON.has(x.replace(/s$/, "")) || known2(x)).length;
+  const accented = telling.filter((x) => /[^\x00-\x7f’]/.test(x)).length;
+  return (seen - accented) / telling.length < 0.34;
+}
+
 // src/core/decide.mjs
 var w = (list) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list})(?![\\p{L}\\p{N}])`, "giu");
 var count = (text, re) => (text.match(re) || []).length;
@@ -21684,9 +21713,9 @@ var NEW_THING = /\b(?:make|build|create|generate|design|draw|develop|animate|ren
 var SHOW_ME = /\bshow (?:me |us )?(?:what (?:goes on|happens|it looks|[\p{L} ]{2,40} (?:looks? like|does|do))|how [\p{L} ]{2,60} works?)\b/iu;
 var BUILD = w("output|sculpt|rebuild|implement|visuali[sz]e|reveal|bring (?:it|them) to life|turn [^.?!]{2,80} into|make|makes|making|build|building|create|creating|generate|design|develop|code up|code me|animate|render|draw|sketch|simulate|prototype|recreate|model|i want|i need|i wanna|let'?s do|give me|bana ?do|bana ?de|bana ?dena|banao|banado|banade|bana|banaiye|banani hai|banana hai|banane|banwana|banau|chahiye|chaiye|\u092C\u0928\u093E|\u092C\u0928\u093E\u0913|\u092C\u0928\u093E\u0928\u093E|\u092C\u0928\u093E\u0907\u090F|\u091A\u093E\u0939\u093F\u090F|\u092C\u0928\u093E\u090F\u0902");
 var HINGLISH = w("ek|mujhe|mera|meri|mere|jisme|jisme|hai|ho|ka|ki|ke|ko|aur|wala|wali|jaisa|jaisi|karna|chahiye|kuch|bhai|yaar|sirf|bas");
-var FORCE = /^\s*(?:tadka|upgrade|enhance)(?: (?:this|my)(?: prompt| idea)?| karo| kar do| maar do| lagao| laga do| prompt)?\s*[:\-–,]\s*/i;
+var FORCE = /^\s*(?:tadka|upgrade|enhance)(?: (?:this|my)(?: prompt| idea)?| karo| kar do| maar do| lagao| laga do| prompt)?\s*[:：\-–,،、]\s*/i;
 var FORCE_LOOSE = /\b(?:tadka (?:laga|lagao|maar|maro)|(?:upgrade|enhance|improve) (?:this|my|the) (?:prompt|idea)|prompt (?:ko )?(?:upgrade|enhance|improve|behtar)|(?:better|accha|achha|strong) prompt (?:bana|banao|likh|likho|likhdo|write|make))/i;
-var RAW = /^\s*raw\s*[:\-–]\s*/i;
+var RAW = /^\s*raw\s*[:：\-–]\s*/i;
 var PROMPT_ONLY = /\b(?:only|just|sirf|bas|keval) (?:the |ek )?(?:upgraded )?prompt\b|\bprompt (?:only|hi (?:do|chahiye|dena))\b|\b(?:don'?t|do not|mat) (?:build|banao|banana)\b|\bfor (?:chatgpt|gemini|cursor|another ai|codex)\b/i;
 var QUESTION = /^\s*(?:hey |hi |bhai |yaar |claude |so |ok |acha |achha )*(?:what|what's|whats|why|how|when|where|who|which|whose|is|are|was|were|does|do|did|should|could|would|will|has|have|kya|kyu|kyun|kyon|kaise|kaun|kab|kahan|kitna|kitne|kitni|tell me|explain|samjhao|batao|summari[sz]e|translate|compare|क्या|क्यों|कैसे|कौन|कब)(?![\p{L}])/iu;
 var ASK_TO_BUILD = /\b(?:can|could|would|will) (?:you|u|we) (?:please |pls |plz |also )?(?:make|build|create|design|generate|draw|animate|code|develop|do)\b|\bkya (?:tum|aap|tu)\b.*\bbana\b/i;
@@ -21718,7 +21747,25 @@ function kindOf(text) {
   }
   return { kind: best, second, score: top };
 }
+var LISTED = Object.values(KINDS).concat(BUILD, SPEC_WORDS, TEXT_THING);
+var known = (word) => LISTED.some((re) => {
+  re.lastIndex = 0;
+  const m = re.exec(word);
+  re.lastIndex = 0;
+  return m && m[0].length === word.length;
+});
 function decide(input) {
+  const d = byLists(input);
+  if (d.forced) return beyondLists(d.idea, known) ? { ...d, kind: null, second: null } : d;
+  if (d.raw || ["empty", "command", "not typed", "contains code", "command or build result", "already detailed"].includes(d.reason)) return d;
+  if (d.action === "upgrade" && mostlyLatin(d.idea) && NEW_THING.test(d.idea)) return d;
+  if (d.action === "upgrade" && new RegExp("\\p{Script=Devanagari}", "u").test(d.idea)) return d;
+  if (!beyondLists(d.idea, known)) return d;
+  const n = wordsOf(d.idea).length;
+  if (n < 3 || n > 400) return { ...d, action: "skip", reason: "too short or long to ask about", kind: null, second: null };
+  return { ...d, action: "ask", reason: "the model decides", kind: null, second: null };
+}
+function byLists(input) {
   const full = clean(input);
   const out = (action, reason, extra = {}) => ({ action, reason, kind: null, second: null, idea: full, promptOnly: false, forced: false, raw: false, ...extra });
   if (!full) return out("skip", "empty");
@@ -21729,7 +21776,7 @@ function decide(input) {
   if (FORCE.test(full) || FORCE_LOOSE.test(full)) {
     const idea = full.replace(FORCE, "").trim() || full;
     const { kind: kind2, second: second2 } = kindOf(idea);
-    return out("upgrade", "asked for", { kind: kind2 || "scene", second: second2, idea, forced: true, promptOnly: promptOnly || FORCE_LOOSE.test(full) });
+    return out("upgrade", "asked for", { kind: kind2, second: second2, idea, forced: true, promptOnly: promptOnly || FORCE_LOOSE.test(full) });
   }
   const words = full.split(/\s+/).length;
   const { kind, second, score } = kindOf(full);
@@ -21763,6 +21810,7 @@ function decide(input) {
   }
   return out("skip", "no build asked for", { kind, second });
 }
+var readable = (text) => !beyondLists(text, known) || new RegExp("\\p{Script=Devanagari}", "u").test(text);
 
 // src/core/moves.json
 var moves_default = {
@@ -22299,9 +22347,10 @@ var lessons_default = [
 var RULES = `Write the prompt a top creator would have spent an hour on. The builder must be able to see the finished thing in its head from your words, and be able to fail it. Plan it privately first: picture the best real or filmed version of this subject, decide what people would replay, then decide what usually goes wrong. Only then write.
 
 Keep their words true
-1. Keep their subject, names, numbers, tools and limits exactly. Read typos, voice typing and Hinglish for what they mean. Write in clear English unless they want another language. What they asked for stays the hero. Your ideas serve it and never crowd it.
+1. Keep their subject, names, numbers, tools and limits exactly. Read typos, voice typing, slang and mixed languages for what they mean. What they asked for stays the hero. Your ideas serve it and never crowd it.
 2. If they name someone else's game, film or character, keep the genre and feel, and give it an original name, look, characters and levels. Say so in one line.
 3. Choose defaults instead of asking. Ask one question only if the build needs a file or fact that only they have.
+4. Write the prompt, its headings and your reply in the language they typed in, so they can check every line. If they mix two languages or type theirs in Latin letters, like Hinglish or Arabizi, write the prompt in plain English. Words that appear inside the build (titles, buttons, signs, speech) are in the language its audience reads, with that script's real letters, joins and direction, unless they say otherwise.
 
 Build the prompt from these parts, in this order. Skip a part only when it has nothing real to say for this subject.
 - THE SHOT: one or two sentences. The thing, where the viewer stands, and the moment they would replay.
@@ -22316,10 +22365,10 @@ Build the prompt from these parts, in this order. Skip a part only when it has n
 - LOOP: the loop block below, fitted to this build.
 
 Length and voice
-4. Usually 250 to 550 words for games, scenes, machines, films, simulations and rich sites. 100 to 280 for a small tool, a simple page or pixel art. Length is earned: every line changes what gets built and could be checked. Cut lines that any good builder would do anyway.
-5. Concrete nouns and numbers beat adjectives. "Rust streaks under each rivet" works, "highly detailed" does nothing. No role-play, no "stunning" or "world-class", no politeness, no invented facts, reviews or stats, no menus or settings nobody asked for.
-6. Never cap the richness, the size or the scenery. Give direction, not code: no library lists, shader recipes or file layouts unless they asked.
-7. Before you show it, read it as the builder. If a line could sit in a prompt for a different subject, sharpen it or cut it. If the twist would work for any subject, find another one.`;
+5. Usually 250 to 550 words for games, scenes, machines, films, simulations and rich sites. 100 to 280 for a small tool, a simple page or pixel art. Length is earned: every line changes what gets built and could be checked. Cut lines that any good builder would do anyway.
+6. Concrete nouns and numbers beat adjectives. "Rust streaks under each rivet" works, "highly detailed" does nothing. No role-play, no "stunning" or "world-class", no politeness, no invented facts, reviews or stats, no menus or settings nobody asked for.
+7. Never cap the richness, the size or the scenery. Give direction, not code: no library lists, shader recipes or file layouts unless they asked.
+8. Before you show it, read it as the builder. If a line could sit in a prompt for a different subject, sharpen it or cut it. If the twist would work for any subject, find another one.`;
 var LOOP = `Work in rounds, not in one pass.
 1. Build the whole thing rough, end to end, so every part exists.
 2. Look at it: open it and take pictures at the named moments, at thumbnail size, and right after the main action. Read the console.
@@ -22336,7 +22385,9 @@ function lessonsFor(idea, kind, second, n = 3) {
   }).filter((x) => x.s >= 1.2).sort((a, b) => b.s - a.s || a.i - b.i).slice(0, n).map((x) => x.l);
 }
 function movesFor(kind, second) {
-  const [name, list, watch] = moves_default[kind] || moves_default.scene;
+  if (!moves_default[kind]) return `Decide which kind of build this is, then use that line. Reword what fits, never copy it. Put the failures into NO FAKES and DONE WHEN, in words that fit this subject:
+` + Object.values(moves_default).map(([n, l, w2]) => `- ${n}: ${l.slice(0, 2).join(" ")} Usually goes wrong: ${w2.slice(0, 2).join(" ")}`).join("\n");
+  const [name, list, watch] = moves_default[kind];
   let out = `Good material for this kind (${name}). Reword what fits, never copy the list:
 ` + list.map((m) => `- ${m}`).join("\n");
   if (second && moves_default[second]) out += `
@@ -22357,8 +22408,8 @@ ${LOOP}
 
 ${movesFor(kind, second)}
 
-What worked in the closest real builds:
-${lessons || "- (none close enough)"}`;
+${lessons ? `What worked in the closest real builds:
+${lessons}` : ""}`.trim();
 }
 function steps(promptOnly) {
   return promptOnly ? "Reply with the upgraded prompt in one code block, then one line naming the choices you made for them. Stop there and do not build it." : 'Reply first with "Upgraded prompt:" and the upgraded prompt in one code block, then one line naming the choices you made for them, so they can swap any. Then build from the upgraded prompt straight away, in the same turn, and really run its loop: do not call it finished after the first pass. Do not wait for approval, unless the build would spend money, publish, send or delete something.';
@@ -22366,13 +22417,14 @@ function steps(promptOnly) {
 var FILLER = /\b(?:stunning|breathtaking|world-class|jaw-dropping|mind-blowing|award-winning|cutting-edge|state-of-the-art|act as|you are an? (?:expert|senior|world))\b/gi;
 function lint(idea, upgraded) {
   const problems = [];
-  const n = upgraded.trim().split(/\s+/).length, raw = idea.trim().split(/\s+/).length;
+  const n = wordsOf(upgraded).length, raw = wordsOf(idea).length;
   if (n > Math.max(650, raw * 2)) problems.push(`Too long: ${n} words. Cut to about 500.`);
   if (n < 60) problems.push(`Too short: ${n} words.`);
   const filler = [...new Set((upgraded.match(FILLER) || []).map((x) => x.toLowerCase()))].filter((f) => !idea.toLowerCase().includes(f));
   if (filler.length) problems.push(`Remove filler: ${filler.join(", ")}.`);
   const lost = [...new Set(idea.match(/\d+(?:[.:]\d+)?/g) || [])].filter((x) => !upgraded.includes(x));
   if (lost.length) problems.push(`Their numbers went missing: ${lost.join(", ")}.`);
+  if (!mostlyLatin(upgraded) || !/\b(?:the|and|with)\b/i.test(upgraded)) return problems;
   if (!/\b(?:check|verify|confirm|test|proof|prove|look at)\b/i.test(upgraded)) problems.push("No check at the end.");
   if (!/\b(?:rounds?|loop|again|repeat|until)\b/i.test(upgraded)) problems.push("No build, look and fix loop.");
   return problems;
@@ -22382,8 +22434,8 @@ function lint(idea, upgraded) {
 function kindOfSafe(idea) {
   const d = decide(idea);
   const text = d.idea || clean(idea);
-  const k = kindOf(text);
-  return { ...d, idea: text, kind: d.kind || k.kind || "scene", second: d.second || k.second };
+  const k = readable(text) ? kindOf(text) : { kind: null, second: null };
+  return { ...d, idea: text, kind: d.kind || k.kind, second: d.second || k.second };
 }
 
 // src/core/ollama.mjs
@@ -22439,8 +22491,8 @@ var setting = (v) => {
 };
 var MODEL = setting(process.env.TADKA_OLLAMA_MODEL);
 var HOST = setting(process.env.TADKA_OLLAMA_HOST) || "http://127.0.0.1:11434";
-var server = new McpServer({ name: "tadka", version: "0.2.0" }, {
-  instructions: 'Tadka upgrades rough build ideas. When the user types a short or messy idea for something to build (game, 3D scene, simulation, animation, website, app, explainer, agent job), in English or Hinglish, call upgrade_prompt with their exact words before building, show them the upgraded prompt, then build from it. Skip it for questions, small talk, fixes, edits to existing work, prompts that already carry their own spec, and messages that start with "raw:".'
+var server = new McpServer({ name: "tadka", version: "0.3.0" }, {
+  instructions: 'Tadka upgrades rough build ideas. When the user types a short or messy idea for something to build (game, 3D scene, simulation, animation, website, app, explainer, agent job), in any language, call upgrade_prompt with their exact words before building, show them the upgraded prompt, then build from it. Skip it for questions, small talk, fixes, edits to existing work, prompts that already carry their own spec, and messages that start with "raw:".'
 });
 async function answer(idea, promptOnly) {
   const d = kindOfSafe(idea);
@@ -22474,7 +22526,7 @@ The links are credit for you, not something to open or show unless they ask.`;
 }
 server.registerTool("upgrade_prompt", {
   title: "Upgrade a rough idea into a build prompt",
-  description: "Call this first when the user gives a short, rough or messy idea for something to build: a game, 3D scene, shader, simulation, animation or video, website, app, tool, explainer, pixel art or agent job, in English, Hindi or Hinglish. Pass their exact words. It returns what you need to rewrite the idea into a strong, checkable prompt, chosen for that kind of build. Not for questions, small talk, fixes, edits to existing work, or prompts that already have a full spec.",
+  description: "Call this first when the user gives a short, rough or messy idea for something to build: a game, 3D scene, shader, simulation, animation or video, website, app, tool, explainer, pixel art or agent job, in any language. Pass their exact words. It returns what you need to rewrite the idea into a strong, checkable prompt, chosen for that kind of build. Not for questions, small talk, fixes, edits to existing work, or prompts that already have a full spec.",
   inputSchema: { idea: external_exports.string().min(1).describe("The user's own words, unchanged"), prompt_only: external_exports.boolean().optional().describe("True when they want only the prompt, to paste somewhere else") },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 }, async ({ idea, prompt_only }) => ({ content: [{ type: "text", text: await answer(idea, !!prompt_only) }] }));

@@ -1,5 +1,7 @@
 // Decides whether a message is a rough build idea, and what kind of build it is.
-// Plain word lists, no network, no model. The model that reads the kit still has the last word.
+// Plain word lists for English, Hindi and Hinglish, no network, no model. For every other language, and for anything
+// the lists can't judge, the answer is 'ask': the hook leaves a short note and the user's own model decides.
+import { beyondLists, mostlyLatin, wordsOf } from './language.mjs';
 
 const w = (list) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list})(?![\\p{L}\\p{N}])`, 'giu');
 const count = (text, re) => (text.match(re) || []).length;
@@ -27,9 +29,9 @@ const SHOW_ME = /\bshow (?:me |us )?(?:what (?:goes on|happens|it looks|[\p{L} ]
 const BUILD = w("output|sculpt|rebuild|implement|visuali[sz]e|reveal|bring (?:it|them) to life|turn [^.?!]{2,80} into|make|makes|making|build|building|create|creating|generate|design|develop|code up|code me|animate|render|draw|sketch|simulate|prototype|recreate|model|i want|i need|i wanna|let'?s do|give me|bana ?do|bana ?de|bana ?dena|banao|banado|banade|bana|banaiye|banani hai|banana hai|banane|banwana|banau|chahiye|chaiye|बना|बनाओ|बनाना|बनाइए|चाहिए|बनाएं");
 const HINGLISH = w('ek|mujhe|mera|meri|mere|jisme|jisme|hai|ho|ka|ki|ke|ko|aur|wala|wali|jaisa|jaisi|karna|chahiye|kuch|bhai|yaar|sirf|bas');
 
-const FORCE = /^\s*(?:tadka|upgrade|enhance)(?: (?:this|my)(?: prompt| idea)?| karo| kar do| maar do| lagao| laga do| prompt)?\s*[:\-–,]\s*/i;
+const FORCE = /^\s*(?:tadka|upgrade|enhance)(?: (?:this|my)(?: prompt| idea)?| karo| kar do| maar do| lagao| laga do| prompt)?\s*[:：\-–,،、]\s*/i;
 const FORCE_LOOSE = /\b(?:tadka (?:laga|lagao|maar|maro)|(?:upgrade|enhance|improve) (?:this|my|the) (?:prompt|idea)|prompt (?:ko )?(?:upgrade|enhance|improve|behtar)|(?:better|accha|achha|strong) prompt (?:bana|banao|likh|likho|likhdo|write|make))/i;
-const RAW = /^\s*raw\s*[:\-–]\s*/i;
+const RAW = /^\s*raw\s*[:：\-–]\s*/i;
 const PROMPT_ONLY = /\b(?:only|just|sirf|bas|keval) (?:the |ek )?(?:upgraded )?prompt\b|\bprompt (?:only|hi (?:do|chahiye|dena))\b|\b(?:don'?t|do not|mat) (?:build|banao|banana)\b|\bfor (?:chatgpt|gemini|cursor|another ai|codex)\b/i;
 
 const QUESTION = /^\s*(?:hey |hi |bhai |yaar |claude |so |ok |acha |achha )*(?:what|what's|whats|why|how|when|where|who|which|whose|is|are|was|were|does|do|did|should|could|would|will|has|have|kya|kyu|kyun|kyon|kaise|kaun|kab|kahan|kitna|kitne|kitni|tell me|explain|samjhao|batao|summari[sz]e|translate|compare|क्या|क्यों|कैसे|कौन|कब)(?![\p{L}])/iu;
@@ -66,9 +68,25 @@ export function kindOf(text) {
 }
 
 /**
- * @returns {{action:'upgrade'|'skip', reason:string, kind:string|null, second:string|null, idea:string, promptOnly:boolean, forced:boolean, raw:boolean}}
+ * @returns {{action:'upgrade'|'ask'|'skip', reason:string, kind:string|null, second:string|null, idea:string, promptOnly:boolean, forced:boolean, raw:boolean}}
  */
+const LISTED = Object.values(KINDS).concat(BUILD, SPEC_WORDS, TEXT_THING);
+const known = (word) => LISTED.some((re) => { re.lastIndex = 0; const m = re.exec(word); re.lastIndex = 0; return m && m[0].length === word.length; });
+
 export function decide(input) {
+  const d = byLists(input);
+  if (d.forced) return beyondLists(d.idea, known) ? { ...d, kind: null, second: null } : d;
+  if (d.raw || ['empty', 'command', 'not typed', 'contains code', 'command or build result', 'already detailed'].includes(d.reason)) return d;
+  if (d.action === 'upgrade' && mostlyLatin(d.idea) && NEW_THING.test(d.idea)) return d;
+  // Hindi in its own script: the lists know the common lines, so trust a yes.
+  if (d.action === 'upgrade' && /\p{Script=Devanagari}/u.test(d.idea)) return d;
+  if (!beyondLists(d.idea, known)) return d;
+  const n = wordsOf(d.idea).length;
+  if (n < 3 || n > 400) return { ...d, action: 'skip', reason: 'too short or long to ask about', kind: null, second: null };
+  return { ...d, action: 'ask', reason: 'the model decides', kind: null, second: null };
+}
+
+function byLists(input) {
   const full = clean(input);
   const out = (action, reason, extra = {}) => ({ action, reason, kind: null, second: null, idea: full, promptOnly: false, forced: false, raw: false, ...extra });
   if (!full) return out('skip', 'empty');
@@ -80,7 +98,7 @@ export function decide(input) {
   if (FORCE.test(full) || FORCE_LOOSE.test(full)) {
     const idea = full.replace(FORCE, '').trim() || full;
     const { kind, second } = kindOf(idea);
-    return out('upgrade', 'asked for', { kind: kind || 'scene', second, idea, forced: true, promptOnly: promptOnly || FORCE_LOOSE.test(full) });
+    return out('upgrade', 'asked for', { kind, second, idea, forced: true, promptOnly: promptOnly || FORCE_LOOSE.test(full) });
   }
 
   const words = full.split(/\s+/).length;
@@ -120,3 +138,6 @@ export function decide(input) {
   }
   return out('skip', 'no build asked for', { kind, second });
 }
+
+/** False when a message is in a language the word lists don't know, so the kind of build is left to the model. */
+export const readable = (text) => !beyondLists(text, known) || /\p{Script=Devanagari}/u.test(text);

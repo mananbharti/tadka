@@ -4,5 +4,5 @@ import MOVES from './core/moves.json' with { type: 'json' };
 import { kindOfSafe } from './desktop/bridge.mjs';
 export function upgrade(words, promptOnly = false) {
   const d = kindOfSafe(words);
-  return { kind: MOVES[d.kind][0], text: `Rewrite my rough idea into a stronger build prompt, using this kit. ${steps(promptOnly)}\n\nMY WORDS\n${d.idea}\n\n${kit(d.idea, d)}` };
+  return { kind: d.kind ? MOVES[d.kind][0] : null, text: `Rewrite my rough idea into a stronger build prompt, using this kit. ${steps(promptOnly)}\n\nMY WORDS\n${d.idea}\n\n${kit(d.idea, d)}` };
 }

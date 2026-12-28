@@ -1,6 +1,6 @@
 {
   "name": "tadka",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Type one rough line. Get a prompt worth building from.",
   "type": "module",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node src/build.mjs",
-    "test": "node test/decide.test.mjs && node test/mcp.test.mjs mcp/tadka-mcp-server.mjs bin/tadka.mjs && node test/repo.test.mjs"
+    "test": "node test/decide.test.mjs && node test/languages.test.mjs && node test/mcp.test.mjs mcp/tadka-mcp-server.mjs bin/tadka.mjs && node test/repo.test.mjs"
   },
   "engines": {
     "node": ">=18.20.0"

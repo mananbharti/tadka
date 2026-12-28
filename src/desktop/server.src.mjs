@@ -8,8 +8,8 @@ const setting = (v) => { const s = (v || '').trim(); return !s || s.startsWith('
 const MODEL = setting(process.env.TADKA_OLLAMA_MODEL);
 const HOST = setting(process.env.TADKA_OLLAMA_HOST) || 'http://127.0.0.1:11434';
 
-const server = new McpServer({ name: 'tadka', version: '0.2.0' }, {
-  instructions: 'Tadka upgrades rough build ideas. When the user types a short or messy idea for something to build (game, 3D scene, simulation, animation, website, app, explainer, agent job), in English or Hinglish, call upgrade_prompt with their exact words before building, show them the upgraded prompt, then build from it. Skip it for questions, small talk, fixes, edits to existing work, prompts that already carry their own spec, and messages that start with "raw:".',
+const server = new McpServer({ name: 'tadka', version: '0.3.0' }, {
+  instructions: 'Tadka upgrades rough build ideas. When the user types a short or messy idea for something to build (game, 3D scene, simulation, animation, website, app, explainer, agent job), in any language, call upgrade_prompt with their exact words before building, show them the upgraded prompt, then build from it. Skip it for questions, small talk, fixes, edits to existing work, prompts that already carry their own spec, and messages that start with "raw:".',
 });
 
 async function answer(idea, promptOnly) {
@@ -27,7 +27,7 @@ async function answer(idea, promptOnly) {
 
 server.registerTool('upgrade_prompt', {
   title: 'Upgrade a rough idea into a build prompt',
-  description: 'Call this first when the user gives a short, rough or messy idea for something to build: a game, 3D scene, shader, simulation, animation or video, website, app, tool, explainer, pixel art or agent job, in English, Hindi or Hinglish. Pass their exact words. It returns what you need to rewrite the idea into a strong, checkable prompt, chosen for that kind of build. Not for questions, small talk, fixes, edits to existing work, or prompts that already have a full spec.',
+  description: 'Call this first when the user gives a short, rough or messy idea for something to build: a game, 3D scene, shader, simulation, animation or video, website, app, tool, explainer, pixel art or agent job, in any language. Pass their exact words. It returns what you need to rewrite the idea into a strong, checkable prompt, chosen for that kind of build. Not for questions, small talk, fixes, edits to existing work, or prompts that already have a full spec.',
   inputSchema: { idea: z.string().min(1).describe("The user's own words, unchanged"), prompt_only: z.boolean().optional().describe('True when they want only the prompt, to paste somewhere else') },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 }, async ({ idea, prompt_only }) => ({ content: [{ type: 'text', text: await answer(idea, !!prompt_only) }] }));

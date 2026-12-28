@@ -1,6 +1,6 @@
 {
   "name": "tadka",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Type a rough idea. Tadka turns it into a strong build prompt, shows it, and Claude builds from it.",
   "author": {
     "name": "Manan Bharti",

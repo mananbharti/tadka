@@ -1,6 +1,6 @@
 // Runs on every message typed in Claude Code or Cowork. Reads it, and when it is a rough build idea,
-// hands Claude the rewrite kit. Any failure is silent, so your message always goes through.
-import { decide, kit, steps } from '../../core/kit.mjs';
+// hands Claude the rewrite kit. In a language it can't read, it leaves a short note and Claude decides. Any failure is silent, so your message always goes through.
+import { decide, kit, steps, NOTE } from '../../core/kit.mjs';
 
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -20,6 +20,7 @@ If the project already has a stack, conventions or a CLAUDE.md, those win over a
 
 ${kit(d.idea, d)}`;
     }
+    else if (d.action === 'ask') context = NOTE;
     if (context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } }));
   } catch { /* never block a message */ }
 });
