@@ -34,7 +34,16 @@ One judge read 4 sets of three prompts for the same kind of build and scored the
 - **Against plain words:** not tested yet. This is the test that matters most.
 - **Jugnu:** built by Claude from Tadka's 0.2 prompt, over several rounds of fixes. Two critics gave stills of it 6.5 out of 10, and most of what they named was fixed afterwards. The automatic check missed the firefly line the first time, so Tadka was run on it by hand. The check now catches it, and a test keeps it that way.
 
-## Spotting rough ideas
+## Any language (0.3)
+
+[The test](test/languages.test.mjs) has 128 lines in 32 languages and 13 scripts, right-to-left ones included.
+
+- **64 of 64 rough ideas** got through to the model, at once or with the short note.
+- **64 of 64 other messages** (questions, fixes, small edits) were not upgraded by force. Most of them carry the note too, and the model is meant to ignore it.
+
+This tests the check on your computer and nothing after it. The lines were written for the test, no native speaker has checked them, and it hasn't been tried in a live chat whether the model always makes the right call from the note. Apart from the Hinglish firefly line, nothing here has been built from a line that isn't English.
+
+## Spotting rough ideas in English, Hindi and Hinglish
 
 It sorts all 90 messages in [the test file](test/decide.test.mjs) correctly, but half of them were used for tuning and all were written for the test, so expect worse on yours. Of 156 short real build prompts, it caught 130.
 
@@ -48,6 +57,8 @@ It sorts all 90 messages in [the test file](test/decide.test.mjs) correctly, but
 - A live, signed-in Claude Code chat with the plugin on
 - The upload on claude.ai, and a real install in Claude Desktop, Cursor or VS Code
 - A real Ollama model
+- Whether the model always keeps the prompt in the language you typed
+- How good a build is when the idea comes in any language but English or Hinglish
 - Windows, and any Node version except 22
 - Jugnu on a range of real phones. It needs WebGL2.
 

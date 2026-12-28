@@ -12,6 +12,8 @@ ok('hook leaves a question alone', hook('why is my build failing').stdout === ''
 ok('hook respects raw:', /exactly as typed/.test(hook('raw: make a game').stdout));
 ok('hook survives bad input', (() => { const r = spawnSync('node', [path.join(root, 'plugin/hooks/on-prompt.mjs')], { input: 'not json', encoding: 'utf8' }); return r.status === 0 && r.stdout === ''; })());
 const w = upgrade('make a 3d jet engine that opens up'); ok('web page writes a kit', w.kind === 'Machine or object' && w.text.includes('MY WORDS\nmake a 3d jet engine'));
+ok('web page takes any language', upgrade('太陽系を旅する動画が欲しい').kind === null && upgrade('太陽系を旅する動画が欲しい').text.includes('Game:'));
+ok('hook passes on other languages', /load the tadka skill/.test(hook('haz un juego de carreras con burros').stdout));
 const lessons = JSON.parse(read('src/core/lessons.json')), credits = read('CREDITS.md'); ok('every lesson is credited', lessons.every((l) => l.by && credits.includes(l.url)));
 for (const f of ['README.md', 'RESULTS.md', 'CONTRIBUTING.md']) for (const [, link] of read(f).matchAll(/(?:\]\(|src="|href=")(?!https?:|#|mailto:)([^)"#\s]+)/g)) ok(`${f} link ${link}`, fs.existsSync(path.join(root, link)));
 console.log(`${pass} passed, ${fail} failed`); if (fail) process.exit(1);

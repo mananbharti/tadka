@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>tadka: one rough line in, a prompt worth building from out</title>
-<meta name="description" content="Type a rough idea in English, Hindi or Hinglish. Tadka gives any AI what it needs to write a strong build prompt. Runs in your browser, sends nothing.">
+<meta name="description" content="Type a rough idea in any language. Tadka gives any AI what it needs to write a strong build prompt. Runs in your browser, sends nothing.">
 <meta property="og:title" content="tadka, तड़का">
-<meta property="og:description" content="Type one rough line. Get a prompt worth building from.">
+<meta property="og:description" content="Type one rough line, in any language. Get a prompt worth building from.">
 <meta property="og:image" content="https://mananbharti.github.io/tadka/media/social-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -59,13 +59,13 @@ footer{padding-top:70px;padding-bottom:50px;font-size:16px}
 <p>One rough line in. A prompt worth building from out.</p>
 
 <section aria-label="Try it">
-<label for="idea">What do you want to build? English, हिन्दी or Hinglish.</label>
-<textarea id="idea" maxlength="4000">ek auto rickshaw racing game bana do</textarea>
+<label for="idea">What do you want to build? Write it in any language.</label>
+<textarea id="idea" maxlength="4000" dir="auto">a lighthouse in a storm at night</textarea>
 <div class="row ideas" id="ideas"></div>
 <div class="row"><button class="go" id="copy">Add tadka and copy</button><button id="only" aria-pressed="false">Only the prompt, no build</button></div>
 <p id="say" role="status"></p>
 <details><summary>See what gets copied</summary><pre id="out" tabindex="0"></pre></details>
-<p>Paste it into Claude, ChatGPT, Gemini or any other AI. That AI writes your full prompt first, then builds from it. This page runs on your device and sends your idea nowhere.</p>
+<p>Paste it into Claude, ChatGPT, Gemini or any other AI. That AI writes your full prompt first, in your language, then builds from it. This page runs on your device and sends your idea nowhere.</p>
 </section>
 
 <section>
@@ -98,12 +98,12 @@ claude plugin install tadka@manan</pre>
 import { upgrade } from './tadka-web.js';
 const $ = (id) => document.getElementById(id), idea = $('idea');
 let only = false;
-const IDEAS = ['make a 3d jet engine that opens up', 'monsoon me chai stall ka 3d scene', 'एक क्रिकेट गेम बनाओ', 'build a black hole simulation', 'landing page for my dost ki gym'];
-for (const t of IDEAS) { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { idea.value = t; draw(); idea.focus(); }; $('ideas').append(b); }
+const IDEAS = ['make a 3d jet engine that opens up', 'haz un juego de carreras con burros en una playa', '太陽系を旅する動画が欲しい', 'اصنع لي لعبة سباق جمال في الصحراء', 'сделай игру про кота на крышах', 'मुझे रात में हिमालय का दृश्य चाहिए', 'ek auto rickshaw racing game bana do'];
+for (const t of IDEAS) { const b = document.createElement('button'); b.textContent = t; b.dir = 'auto'; b.onclick = () => { idea.value = t; draw(); idea.focus(); }; $('ideas').append(b); }
 function draw(say = '') {
   const words = idea.value.trim(); $('copy').disabled = !words;
   if (!words) { $('out').textContent = ''; $('say').textContent = 'Type a rough idea first.'; return ''; }
-  const { kind, text } = upgrade(words, only); $('out').textContent = text; $('say').textContent = say || `Reads as: ${kind.toLowerCase()}.`; return text;
+  const { kind, text } = upgrade(words, only); $('out').textContent = text; $('say').textContent = say || (kind ? `Reads as: ${kind.toLowerCase()}.` : 'Ready. Your AI will work out what kind of build it is.'); return text;
 }
 idea.oninput = () => draw();
 $('only').onclick = () => { only = !only; $('only').setAttribute('aria-pressed', only); $('only').style.background = only ? 'var(--c)' : ''; draw(); };

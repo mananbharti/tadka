@@ -6,7 +6,11 @@ Build the same idea twice: once starting with `raw:`, once with `tadka:`. Open a
 
 ## Report a wrong guess
 
-If Tadka jumped on a message it should have left alone, or missed a build idea, paste the exact message in an issue. Hinglish ones especially.
+If Tadka jumped on a message it should have left alone, or missed a build idea, paste the exact message in an issue. Any language.
+
+## Check your language
+
+The lines in [`test/languages.json`](test/languages.json) haven't been checked by native speakers. If one reads wrong, or your language is missing, send two rough ideas and two everyday messages the way people really type them.
 
 ## Change the code
 

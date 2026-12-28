@@ -1,7 +1,7 @@
 {
   "name": "tadka",
   "version": "0.3.0",
-  "description": "Type a rough idea. Tadka turns it into a strong build prompt, shows it, and Claude builds from it.",
+  "description": "Type a rough idea in any language. Tadka turns it into a strong build prompt, shows it, and Claude builds from it.",
   "author": {
     "name": "Manan Bharti",
     "url": "https://github.com/mananbharti"

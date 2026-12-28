@@ -3,6 +3,6 @@
   "description": "Tadka, by Manan Bharti: one rough line in, a strong build prompt out",
   "owner": { "name": "Manan Bharti", "url": "https://github.com/mananbharti" },
   "plugins": [
-    { "name": "tadka", "source": "./plugin", "description": "Turns a rough idea into a strong build prompt, in English, Hindi or Hinglish" }
+    { "name": "tadka", "source": "./plugin", "description": "Turns a rough idea into a strong build prompt, in any language" }
   ]
 }

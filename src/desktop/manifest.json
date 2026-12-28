@@ -3,7 +3,7 @@
   "name": "tadka",
   "display_name": "Tadka",
   "version": "0.2.0",
-  "description": "Turns a rough idea into a strong build prompt, using the model you already have open.",
+  "description": "Turns a rough idea in any language into a strong build prompt, using the model you already have open.",
   "long_description": "Type a rough idea in any language. Tadka picks the moves that suit that kind of build, and Claude rewrites your idea with them, shows you the new prompt and builds from it.\n\nIt works offline and sends nothing anywhere. If you run Ollama, you can name a model in the settings and that model does the rewriting on your own computer instead.",
   "author": { "name": "Manan Bharti", "url": "https://github.com/mananbharti" },
   "icon": "icon.png",
