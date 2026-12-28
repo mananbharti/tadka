@@ -1,0 +1,23 @@
+name: A pair, with and without Tadka
+description: The same idea built twice. Plain wins are welcome.
+title: "Pair: "
+labels: [pair]
+body:
+  - type: input
+    id: idea
+    attributes: { label: Your rough line, exactly as typed }
+    validations: { required: true }
+  - type: dropdown
+    id: winner
+    attributes: { label: Which one is better?, options: [Plain words, Tadka, Too close to call] }
+    validations: { required: true }
+  - type: textarea
+    id: both
+    attributes: { label: Pictures or links of both, description: Drag images in here. Say which is which. }
+    validations: { required: true }
+  - type: textarea
+    id: prompt
+    attributes: { label: The prompt Tadka wrote, render: text }
+  - type: input
+    id: where
+    attributes: { label: App and model, placeholder: Claude Code on Windows with ... }
