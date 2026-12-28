@@ -1,0 +1,86 @@
+<title>Jugnu: one firefly, the whole universe</title>
+<meta name="claude:search" content="An endless zoom that starts on a glowing firefly in a flooded paddy field at night and pulls back past fields, city lights, Earth, the planets and the Milky Way to the web of galaxies, which turns out to be one living cell inside the same firefly. Drag to travel, pause or turn on sound. In the spirit of powers of ten films.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#020403;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{font-family:"Avenir Next","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:#eef3e2}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:ns-resize;outline:none}
+.hud{position:fixed;left:max(20px,env(safe-area-inset-left));bottom:calc(20px + env(safe-area-inset-bottom));pointer-events:none;text-shadow:0 1px 14px rgba(0,0,0,.85),0 0 3px rgba(0,0,0,.6)}
+#dist{font-size:clamp(25px,5.4vmin,46px);font-weight:300;letter-spacing:-.02em;line-height:1.05;font-variant-numeric:tabular-nums}
+#cred{font-size:11.5px;color:#a9b596;margin-top:4px;opacity:0;transition:opacity .8s}
+#place{font-size:clamp(14px,2.1vmin,18px);margin-top:5px;color:#d3dcc0}
+.btns{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:4px}
+button{all:unset;box-sizing:border-box;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;cursor:pointer;color:#eef3e2;-webkit-tap-highlight-color:transparent}
+button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 5px rgba(0,0,0,.9))}
+button:hover{background:rgba(238,243,226,.10)}button:focus-visible{outline:2px solid #b6ff3c;outline-offset:-2px}
+#hint{position:fixed;left:0;right:0;top:calc(22px + env(safe-area-inset-top));text-align:center;font-size:14px;color:#d3dcc0;pointer-events:none;transition:opacity 1.2s;opacity:0;text-shadow:0 1px 10px #000}
+#msg{position:fixed;inset:0;display:grid;place-items:center;padding:32px;text-align:center;font-size:17px;line-height:1.5;background:#020403}
+.quiet .hud,.quiet .btns{opacity:0;transition:opacity .8s}.hud,.btns{transition:opacity .3s}
+</style>
+<canvas id="c" tabindex="0" role="img" aria-label="An endless zoom out from a firefly in a Punjab paddy field to the edge of the universe, ending inside the same firefly"></canvas>
+<div id="hint">Drag up or down to travel</div>
+<div class="hud"><div id="dist"></div><div id="place"></div><div id="cred">City positions: GeoNames, CC BY 4.0. Coastlines: Natural Earth</div></div>
+<div class="btns"><button id="snd" aria-label="Sound" aria-pressed="false"></button><button id="pp" aria-label="Pause"></button></div>
+<div id="msg">Lighting the firefly</div>
+<script>
+const DATA={globe:"@@GLOBE@@",region:"@@REGION@@",cities:"@@CITIES@@"};
+@@CORE@@
+(async()=>{
+const $=i=>document.getElementById(i),cv=$('c'),b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const fail=t=>{$('msg').style.display='grid';$('msg').textContent=t};
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance'});
+if(!gl)return fail('This needs a browser with WebGL 2. Try the latest Safari or Chrome.');
+if(typeof DecompressionStream==='undefined')return fail('This needs a newer browser. Try the latest Safari or Chrome.');
+const un=async s=>{const b=new Uint8Array(await new Response(new Blob([b64(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()),o=new Uint8Array(b.length*2);for(let i=0;i<b.length;i++){o[i*2]=(b[i]>>4)*17;o[i*2+1]=(b[i]&15)*17}return o};
+const [globe,region]=await Promise.all([un(DATA.globe),un(DATA.region)]),cities=b64(DATA.cities);DATA.globe=DATA.region=DATA.cities=null;
+const small=Math.min(screen.width,screen.height)<600;let J;
+await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,30)));
+const start=()=>{J=JUGNU(gl,{globe,region,cities},{samples:4,steps:small?26:34,sky:small?1024:1536,low:small})};
+try{start()}catch(e){console.error(e);return fail('The 3D view could not start on this device. Closing other tabs and reloading can help.')}
+$('msg').style.display='none';
+/* size follows the speed of the device */
+let q=1;const cap=small?2:1.5;const fit=()=>{const r=Math.min(devicePixelRatio||1,cap)*q;const w=Math.max(2,Math.round(innerWidth*r)),h=Math.max(2,Math.round(innerHeight*r));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}J.resize(w,h)};addEventListener('resize',fit);fit();
+let T=0,vel=0,play=true,drag=null,last=0,lost=false,ema=16,cool=0,idle=0;
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;if(calm)play=false;
+const IC={play:'<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>',on:'<svg viewBox="0 0 24 24"><path d="M4 9.8v4.4h3.4L12 18V6L7.400 9.800zM15.500 9.200a4 4 0 0 1 0 5.600M18 6.800a7.400 7.400 0 0 1 0 10.400"/></svg>',off:'<svg viewBox="0 0 24 24"><path d="M4 9.800v4.400h3.400L12 18V6L7.400 9.800zM16 10l4.500 4.500M20.500 10L16 14.500"/></svg>'};
+const setPlay=p=>{play=p;$('pp').innerHTML=p?IC.pause:IC.play;$('pp').setAttribute('aria-label',p?'Pause':'Play')};setPlay(play);$('snd').innerHTML=IC.off;
+$('pp').onclick=()=>setPlay(!play);
+const wake=()=>{idle=0;document.body.classList.remove('quiet')};
+cv.addEventListener('pointerdown',e=>{drag={y:e.clientY,y0:e.clientY,id:e.pointerId,t:performance.now()};vel=0;cv.setPointerCapture(e.pointerId);wake()});
+const per=()=>26/innerHeight;
+cv.addEventListener('pointermove',e=>{wake();if(!drag||e.pointerId!==drag.id)return;const n=performance.now(),dy=(e.clientY-drag.y)*per();T+=dy;vel=vel*.6+.4*dy/Math.max(.004,(n-drag.t)/1000);drag.y=e.clientY;drag.t=n;$('hint').style.opacity=0;hinted=true});
+const up=e=>{if(!drag)return;if(Math.abs(e.clientY-drag.y0)<4)vel=0;if(performance.now()-drag.t>90)vel=0;drag=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();wake();vel=clampV(vel+e.deltaY*(e.deltaMode?.5:.022))},{passive:false});const clampV=v=>Math.max(-30,Math.min(30,v));
+addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'&&(e.key===' '||e.key==='Enter'))return;if(e.key===' '){e.preventDefault();setPlay(!play)}else if(e.key==='ArrowDown'||e.key==='ArrowRight'){vel=clampV(vel+5);e.preventDefault()}else if(e.key==='ArrowUp'||e.key==='ArrowLeft'){vel=clampV(vel-5);e.preventDefault()}else if(e.key==='m')$('snd').click();wake()});
+cv.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true});cv.addEventListener('webglcontextrestored',()=>{try{start();cv.width=2;fit();lost=false}catch(e){fail('The 3D view stopped. Reload the page to start again.')}});
+/* words */
+const LY=9.4607e15,nf=(v,d)=>v.toLocaleString('en-IN',{maximumFractionDigits:d,minimumFractionDigits:0}),two=v=>v>=100?nf(+v.toPrecision(2),0):v>=10?nf(v,0):nf(v,1);
+const dist=m=>m<1e-3?two(m*1e6)+' micrometres':m<.01?nf(m*1e3,1)+' mm':m<1?nf(m*100,m<.1?1:0)+' cm':m<1e3?two(m)+(m>=.95&&m<1.05?' metre':' metres'):m<9.5e8?two(m/1e3)+' km':m<2e12?(m<5.4e10?two(m/299792458)+' light seconds':two(m/1.79875e10)+' light minutes'):m<2.5e13?two(m/1.0793e12)+' light hours':m<LY*.95?two(m/2.5902e13)+' light days':m<LY*1e6?two(m/LY)+' light years':m<LY*1e9?two(m/LY/1e6)+' million light years':two(m/LY/1e9)+' billion light years';
+const NAMES=[[-9,'A firefly'],[-.9,'A paddy field at night'],[1.7,'One-acre plots, flooded for rice'],[3.3,'Villages of Punjab'],[4.9,'Punjab and its neighbours'],[6,'India, by its lights'],[6.75,'Earth, sunrise at the edge'],[8.35,'The Moon goes by'],[9.1,'The Sun'],[10.7,'The planets'],[13.3,'Nothing, for a long way'],[15.5,'A cloud of comets around the Sun'],[17.2,'The nearest stars'],[18.6,'Out through our own arm'],[20.3,'The Milky Way'],[21.7,'The galaxies around it'],[24,'The web of galaxies'],[26.2,'All the light we can see']];
+const MICRO=[[-99,'One cell'],[-4.45,'Hundreds of them'],[-3.75,'Its lantern'],[-2.75,'The same firefly']];
+let lp='',ld='',hinted=false,t0h=0;const E=$('place'),DD=$('dist');let ph=null;
+const say=r=>{const m=r.u>26.84;const L=m?MICRO:NAMES,x=m?r.um:r.u;let n=L[0][1];for(const[a,b]of L)if(x>=a)n=b;const v=dist(m?r.dm:r.d);if(v!==ld)DD.textContent=ld=v;if(n!==lp)E.textContent=lp=n;const cr=r.u>4.6&&r.u<8.2;if(cr!==ph)$('cred').style.opacity=(ph=cr)?1:0};
+/* sound: made on the spot, off until asked for */
+let AC=null,A=null,son=false;const mkA=()=>{AC=new(window.AudioContext||window.webkitAudioContext)();const M=AC.createGain();M.gain.value=0;const cmp=AC.createDynamicsCompressor();M.connect(cmp).connect(AC.destination);
+ const nb=AC.createBuffer(1,AC.sampleRate*3,AC.sampleRate),d=nb.getChannelData(0);let b=0;for(let i=0;i<d.length;i++){b=b*.985+(Math.random()*2-1)*.12;d[i]=b}for(let i=0;i<4000;i++){const k=i/4000;d[i]=d[i]*k+d[d.length-4000+i]*(1-k)}
+ const rv=AC.createConvolver(),ib=AC.createBuffer(2,AC.sampleRate*4,AC.sampleRate);for(let c=0;c<2;c++){const x=ib.getChannelData(c);for(let i=0;i<x.length;i++)x[i]=(Math.random()*2-1)*Math.pow(1-i/x.length,3.2)}rv.buffer=ib;const wet=AC.createGain();wet.gain.value=.5;rv.connect(wet).connect(M);
+ const wind=AC.createBufferSource();wind.buffer=nb;wind.loop=true;const wf=AC.createBiquadFilter();wf.type='lowpass';wf.frequency.value=300;const wg=AC.createGain();wg.gain.value=.0;wind.connect(wf).connect(wg).connect(M);wind.start();
+ const cr=AC.createGain();cr.gain.value=0;cr.connect(M);cr.connect(rv);[[4350,31,.5],[4720,23.700,.32],[3900,37,.22]].forEach(([f,r,g])=>{const o=AC.createOscillator();o.frequency.value=f;const am=AC.createGain();am.gain.value=0;const l=AC.createOscillator();l.type='sine';l.frequency.value=r;const lg=AC.createGain();lg.gain.value=g*.05;l.connect(lg).connect(am.gain);const s=AC.createOscillator();s.frequency.value=.7+Math.random();const sg=AC.createGain();sg.gain.value=.5;const t=AC.createGain();t.gain.value=.5;s.connect(sg).connect(t.gain);o.connect(am).connect(t).connect(cr);o.start();l.start();s.start()});
+ const sh=[];for(let i=0;i<8;i++){const o=AC.createOscillator(),g=AC.createGain();o.type=i%2?'sine':'triangle';g.gain.value=0;o.connect(g);g.connect(M);g.connect(rv);o.start();sh.push([o,g])}
+ A={M,wf,wg,cr,sh,rv,bell:0}};
+$('snd').onclick=async()=>{son=!son;if(!AC)try{mkA()}catch(e){son=false}if(AC){if(son)await AC.resume();A.M.gain.setTargetAtTime(son?.85:0,AC.currentTime,.25)}$('snd').innerHTML=son?IC.on:IC.off;$('snd').setAttribute('aria-pressed',son)};
+let pf=0;const listen=(r,t)=>{if(!son||!A)return;const n=AC.currentTime,s=(a,b,x)=>{x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x)};const um=r.mic?r.um:r.u;const field=(r.mic?s(-3,-2.3,um):1)*(1-s(1.2,3.6,um));A.cr.gain.setTargetAtTime(field*.9,n,.2);const air=(1-s(6,7.4,r.u))*(r.mic?0:1);A.wg.gain.setTargetAtTime(.10+air*.35*s(1,4,r.u)+.10*field,n,.3);A.wf.frequency.setTargetAtTime(220+air*500,n,.3);
+ // a chord that falls for ever, as the view does
+ const still=.35+.65*(1-Math.exp(-Math.abs(r.u-14.5)*.9));const sp=(((-(r.u-J.S0)/J.MAP*7)%1)+1)%1;A.sh.forEach(([o,g],i)=>{const x=(i+sp)/8;const f=36*Math.pow(2,x*8*.75+0);o.frequency.setTargetAtTime(f,n,.05);g.gain.setTargetAtTime(.075*Math.pow(Math.sin(Math.PI*x),2)*still*(1-field*.75),n,.12)});
+ if(r.fl>.8&&pf<=.8){const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=r.u>26||um<3?1318.500:659.250;g.gain.setValueAtTime(0,n);g.gain.linearRampToValueAtTime(.045,n+.03);g.gain.exponentialRampToValueAtTime(.0001,n+2.2);o.connect(g);g.connect(A.M);g.connect(A.rv);o.start();o.stop(n+2.3)}pf=r.fl};
+let clock=0;const D=J.DUR;
+function frame(n){requestAnimationFrame(frame);if(lost||document.hidden){last=n;return}let dt=Math.min(.1,(n-(last||n))/1000);last=n;clock+=dt;if(!drag){if(play)T+=dt;T+=vel*dt;vel*=Math.exp(-dt*2.6);if(Math.abs(vel)<.01)vel=0}T=((T%D)+D)%D;
+ const r=J.draw(J.uAt(T),clock);say(r);listen(r,clock);
+ ema+=(dt*1000-ema)*.06;if(++cool>50&&clock>2){if(ema>27&&q>.45){q=Math.max(.45,q*.84);fit();cool=0}else if(ema<17.300&&q<1&&cool>260){q=Math.min(1,q*1.1);fit();cool=0}}
+ if(!hinted){if(clock>4&&clock<11)$('hint').style.opacity=1;else if(clock>=11){$('hint').style.opacity=0;hinted=true}}idle+=dt;if(idle>6&&play&&matchMedia('(hover:hover)').matches)document.querySelector('.btns').style.opacity=.0;else document.querySelector('.btns').style.opacity=1}
+document.addEventListener('visibilitychange',()=>{if(AC&&son)A.M.gain.setTargetAtTime(document.hidden?0:.85,AC.currentTime,.1)});
+window.__jugnu={go:t=>{T=t},get t(){return T},get q(){return q},J};
+requestAnimationFrame(frame);
+})();
+</script>
