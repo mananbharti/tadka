@@ -1,0 +1,175 @@
+{
+ "machine": [
+  "Machine or object",
+  [
+   "The proper names of the parts that matter, their rough proportions, and what drives what, from the power source to the last moving part.",
+   "Materials per part: where paint has worn to metal, where oil has darkened a joint, where hands have polished a grip.",
+   "It opens or works in stages that each reveal something new. At its fullest every part is separate, lit and in frame. Then it closes exactly as it was.",
+   "Something real flows, burns or turns inside while it is open, so it is a working thing and not a diagram.",
+   "One control a person would grab first, and what they see change along the whole chain when they do.",
+   "A live drawing or gauge that reads the same state the machine runs on."
+  ],
+  [
+   "It reads as generic boxes and cylinders: the outline alone does not say which machine it is.",
+   "Parts float, pass through each other or turn at speeds that do not match their gears.",
+   "The machine is small in the frame, or cropped when it opens.",
+   "Everything is the same grey metal under flat light."
+  ]
+ ],
+ "game": [
+  "Game",
+  [
+   "The one action that must feel good: what the hand does, the wind-up, the hit, the pause, the recovery, and what the player sees and hears back.",
+   "Two or three choices that play differently, not just look different.",
+   "A threat or a clock that rises, so minute three is not minute one.",
+   "State shown on the character or the world before adding a meter.",
+   "Whole loop: start, play, result, restart, and a way out when the player is stuck. Playable within three seconds of opening.",
+   "The place it happens in, with its own weather, people or habits that react to the player."
+  ],
+  [
+   "The world is empty: a flat ground, a few boxes, identical copies in rows.",
+   "The character slides instead of stepping, or hits have no weight.",
+   "The camera hides what the player needs, or shows the back of a wall.",
+   "It starts on a menu or a wall of instructions, or it cannot be lost, won or restarted.",
+   "Signs, text or the player are too dark or too small to read."
+  ]
+ ],
+ "simulation": [
+  "Simulation",
+  [
+   "The rule that causes the result, in one line, and a ban on scripting the result.",
+   "How things look at three moments: at rest, building up, and at the peak.",
+   "Numbers on screen are read from the live state.",
+   "One control that visibly changes the outcome, and what both ends of it look like.",
+   "Scale cues, so the size is felt: something a person knows beside it.",
+   "The light and the angle that flatter this material most."
+  ],
+  [
+   "Smoke, cloud or foam looks like piles of balls or cotton.",
+   "Glow burns the picture to white, or the scene is so dark the effect is lost.",
+   "Liquid or lava looks like a flat sticker on the surface, with no thickness, crust or flow.",
+   "It only looks right at one setting, and breaks at zero or at the maximum.",
+   "Something invisible, like a shock wave, wind or heat, is drawn as a glass shell or lines, instead of shown by what it moves."
+  ]
+ ],
+ "scene": [
+  "3D scene or shader",
+  [
+   "The hour, the weather and the one main light, bright enough to read the subject even at night.",
+   "Something near that frames the view, the subject in the middle, something far that gives scale.",
+   "Signs that people were just here: a warm cup, a chair pushed back, wet footprints.",
+   "Things that are the same kind but never the same copy: tilt, wear, size, color.",
+   "One thing that reacts to the visitor, and one thing that lives by itself.",
+   "A slow camera path that ends on the best view."
+  ],
+  [
+   "Too dark, or washed out by glow or fog, so the subject is lost.",
+   "The hero is small, cropped or hidden behind the foreground.",
+   "Plants look like rocks, people like pegs, cloth like plastic.",
+   "Dust, rain or snow is drawn as big white dots.",
+   "Objects hover: no contact shadow, no dent, no reflection where they meet the ground.",
+   "Any sign or writing in the scene cannot be read."
+  ]
+ ],
+ "film": [
+  "Film or motion",
+  [
+   "Exact length and frame shape.",
+   "Three to six timed beats, with quiet before the big one, and what the last frame holds on.",
+   "One object or line carried through every shot, so the cuts feel like one move.",
+   "How things enter and leave: fast out, slow in, with overlap, never everything at once.",
+   "What is heard at each beat, if it has sound.",
+   "Every frame is computed from time, so any second can be opened directly."
+  ],
+  [
+   "It is a slideshow: things fade in, sit still and fade out.",
+   "Text is on screen for less time than it takes to read, or sits over busy parts.",
+   "Every move has the same speed and easing.",
+   "The best idea arrives after people have stopped watching.",
+   "The join between two shots or scales shows, because nothing is on screen on both sides of it."
+  ]
+ ],
+ "app": [
+  "App or tool",
+  [
+   "The first minute of use, step by step, as a person would do it.",
+   "One main action per screen, and what it looks like the moment it works.",
+   "The one thing it does better than a notes app or a spreadsheet, for this exact user.",
+   "Real empty, loading and error states, written in the user's own words.",
+   "It keeps the user's data after a reload, and lets them take it out.",
+   "What is out of scope for this version."
+  ],
+  [
+   "Buttons that do nothing, or sample data pretending to be real.",
+   "It looks like a template: grey cards, a sidebar and charts nobody asked for.",
+   "It breaks on a phone, with an empty list or with a very long name.",
+   "A mistake cannot be undone."
+  ]
+ ],
+ "site": [
+  "Website or UI",
+  [
+   "The one thing a visitor should do or remember, and the first screen that makes it happen.",
+   "Their real content. Gaps are marked clearly instead of inventing facts, reviews or stats.",
+   "A layout idea that comes from this subject and would look wrong on another site.",
+   "Type with a job: one voice for headlines, one for reading, with real size contrast.",
+   "One accent color, used only where it means something.",
+   "One moment of motion or touch that explains the subject, and stillness elsewhere."
+  ],
+  [
+   "The default look: purple gradients, three equal cards, emoji icons, pill badges, everything centered.",
+   "A headline that could sell anything.",
+   "Something is cut off or overlaps at 390 px wide.",
+   "Text over a picture that cannot be read."
+  ]
+ ],
+ "explainer": [
+  "Explainer",
+  [
+   "The one question it answers, in plain words.",
+   "The common wrong guess first, then what really happens.",
+   "One picture that carries the whole idea and grows step by step, instead of a new picture each time.",
+   "One control that lets the viewer prove it, and the moment it surprises them.",
+   "Numbers are computed, not typed in.",
+   "Something from daily life at the right scale, so the size or speed is felt."
+  ],
+  [
+   "It is paragraphs with decoration beside them.",
+   "The picture shows the parts but not the cause.",
+   "Labels sit far from what they name, or overlap.",
+   "It is wrong in a detail a teacher would catch."
+  ]
+ ],
+ "art": [
+  "2D or pixel art",
+  [
+   "Fixed grid or canvas size and a small fixed palette, with each color's job.",
+   "The outline first: the pose reads as a solid black shape.",
+   "Two to four named poses or states, how many frames each, and what overlaps (cloth, hair, tail).",
+   "One light with a hard edge that changes when the action happens.",
+   "For pixel art, everything snaps to the grid, at 8 to 12 frames a second."
+  ],
+  [
+   "Blurry scaling, mixed pixel sizes or soft gradients.",
+   "It moves by sliding a still picture.",
+   "The shape cannot be recognized at small size.",
+   "Shading follows every edge instead of one light."
+  ]
+ ],
+ "agent": [
+  "Agent job",
+  [
+   "What to read before starting, and what must not be touched.",
+   "Stages, each with a check that can fail and the evidence to show for it.",
+   "A fresh reviewer who sees the result and the goal, never the builder's claims.",
+   "What to do when a stage fails twice.",
+   "When to stop, and what needs the user's yes first."
+  ],
+  [
+   "It reports success without running anything.",
+   "It fixes the test instead of the problem.",
+   "It widens the job.",
+   "It stops at a plan."
+  ]
+ ]
+}

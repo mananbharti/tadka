@@ -1,0 +1,8 @@
+{
+  "description": "Tadka: upgrades rough build ideas before Claude starts on them",
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/on-prompt.mjs"], "timeout": 10 } ] }
+    ]
+  }
+}
