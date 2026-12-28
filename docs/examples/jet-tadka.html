@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jet engine that opens while it runs</title>
+<style>
+  :root{--ink:#f4f1e8;--deep:#12363d;--hot:#ff6a2b}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#174049;color:var(--ink);
+    font:400 16px/1.4 "Avenir Next","Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:none}
+  canvas.drag{cursor:grabbing} canvas.hit{cursor:pointer}
+  #ui{position:fixed;left:0;right:0;bottom:0;padding:0 28px calc(22px + env(safe-area-inset-bottom));pointer-events:none;
+    display:grid;gap:14px;justify-items:center}
+  #cap{text-align:center;max-width:44rem;min-height:3.1rem;text-wrap:balance}
+  #cap b{display:block;font-weight:600;font-size:1.16rem;line-height:1.3}
+  #cap span{color:#dbe7e4}
+  #bar{pointer-events:auto;display:flex;align-items:center;gap:16px;width:min(720px,100%)}
+  button{font:inherit;font-weight:600;border:0;border-radius:6px;height:44px;padding:0 18px;cursor:pointer;white-space:nowrap}
+  #go{background:var(--ink);color:var(--deep);min-width:92px}
+  #fuel{background:#0f2e35;color:var(--ink);min-width:108px}
+  #fuel::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:9px;background:var(--hot)}
+  #fuel.off::before{background:none;box-shadow:inset 0 0 0 2px #7fa1a3}
+  button:hover{filter:brightness(1.1)}
+  button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+  input[type=range]{flex:1;min-width:0;height:44px;margin:0;background:none;appearance:none;-webkit-appearance:none;cursor:ew-resize}
+  input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--ink) var(--p,0%),#6d9a9c var(--p,0%))}
+  input::-moz-range-track{height:4px;border-radius:2px;background:#6d9a9c}
+  input::-moz-range-progress{height:4px;border-radius:2px;background:var(--ink)}
+  input::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:var(--ink)}
+  input::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:var(--ink)}
+  @media (max-width:560px){#ui{padding-left:16px;padding-right:16px;gap:8px}#bar{gap:10px}button{padding:0 13px}#cap{font-size:.95rem;min-height:4.2rem}}
+  @media (min-width:760px){#ui{grid-template-columns:minmax(0,1fr) minmax(360px,1fr);align-items:end;gap:36px}#cap{text-align:left;min-height:0;text-wrap:pretty}#cap b{font-size:1.24rem}#bar{justify-self:end}}
+  #fail{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:2rem;background:#174049}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.180.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.180.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="A running turbofan jet engine in 3D. Drag to turn it, scroll to zoom, point at a part to see what it does."></canvas>
+<div id="ui">
+  <div id="cap" aria-live="polite"><b></b><span></span></div>
+  <div id="bar">
+    <button id="go">Open</button>
+    <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="How far the engine is open">
+    <button id="fuel">Cut fuel</button>
+  </div>
+</div>
+<div id="fail">The 3D view could not start. It needs WebGL 2 and a connection to unpkg.com for Three.js.</div>
+<script>
+  // Shown only if the module never gets as far as drawing a frame.
+  addEventListener('error',()=>{ if(!window.jet) document.getElementById('fail').style.display='grid'; },true);
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+/*PURE-START  -- plain numbers only: layout, choreography, framing, blade and shell shapes */
+// Engine axis is X. Air flows towards +X. Angle phi starts at the top (+Y) and turns towards the viewer (+Z).
+const TAU = Math.PI*2, D2R = Math.PI/180;
+const clamp = (v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const mix = (a,b,t)=>a+(b-a)*t;
+const ease = t=>{ t=clamp(t); return t*t*t*(t*(t*6-15)+10); };
+const table = (xs,ys,x)=>{ // piecewise linear lookup
+  if(x<=xs[0]) return ys[0];
+  for(let i=1;i<xs.length;i++) if(x<=xs[i]) return mix(ys[i-1],ys[i],(x-xs[i-1])/(xs[i]-xs[i-1]));
+  return ys[ys.length-1];
+};
+
+const MID = 2.95;            // middle of the engine, closed and open
+const COWL_X=[-.5,.3,1.2,1.36,1.5,2.2,2.8,3.3], COWL_O=[2.42,2.45,2.43,2.42,2.405,2.30,2.16,2.0], COWL_I=[2.2,2.2,2.2,2.2,2.06,2.02,1.99,1.965];
+const ICOWL_X=[1.42,2.0,2.8,3.6,4.5,4.95], ICOWL_O=[1.17,1.28,1.36,1.38,1.37,1.34];
+const CORE_X=[1.65,2.2,2.8,3.22,3.32,3.5,4.4,4.93], CORE_O=[.96,.90,.79,.72,.74,.98,1.02,1.02];
+const NOZ_X=[4.97,5.6,6.3,6.6,7.0], NOZ_O=[1.34,1.34,1.285,1.17,.96], NOZ_I=[1.05,1.17,1.255,1.13,.94];
+
+// Parts on the centre line, front to back: closed extent, radius, clear space left behind it when open, time window.
+const LINE = [
+  {id:'lip',    x0:-1.9, x1:-.5,  r:2.42, gap:.5,  a:.02,b:.26},
+  {id:'spinner',x0:-1.0, x1:-.3,  r:.62,  gap:.45, a:.27,b:.49},
+  {id:'fan',    x0:-.42, x1:.44,  r:2.0,  gap:1.15,a:.31,b:.55},
+  {id:'case',   x0:-.5,  x1:1.42, r:2.19, gap:.95, a:.39,b:.62},
+  {id:'booster',x0:.58,  x1:1.52, r:1.03, gap:.75,  a:.65,b:.84},
+  {id:'hpc',    x0:1.68, x1:3.3,  r:.93,  gap:.72, a:.66,b:.84},
+  {id:'comb',   x0:3.38, x1:4.36, r:.93,  gap:.85, a:.65,b:.83},
+  {id:'hpt',    x0:4.4,  x1:4.93, r:.97,  gap:1.0, a:.62,b:.81},
+  {id:'lpt',    x0:5.02, x1:6.24, r:1.24, gap:1.45, a:.56,b:.77},
+  {id:'nozzle', x0:4.97, x1:7.0,  r:1.34, gap:1.1,  a:.29,b:.55},
+  {id:'plug',   x0:6.56, x1:7.8,  r:.58,  gap:0,   a:.25,b:.50},
+];
+{ // spread them evenly about MID; every offset follows from the gaps above
+  const total = LINE.reduce((s,q)=>s+(q.x1-q.x0)+q.gap,0);
+  let x = MID-total/2;
+  for(const q of LINE){ q.open=x-q.x0; q.half=0; q.moves=[{v:[q.open,0,0],a:q.a,b:q.b}]; x+=(q.x1-q.x0)+q.gap; }
+}
+const SHELLS = [
+  {id:'cowl', x0:-.5, x1:4.95,r:2.45,half:1, moves:[{v:[0,2.5,0], a:.07,b:.31},{v:[-3.9,0,-2.4],a:.29,b:.50}]},
+  {id:'cowl', x0:-.5, x1:4.95,r:2.45,half:-1,moves:[{v:[0,-2.5,0],a:.07,b:.31},{v:[-3.9,0,-2.4],a:.29,b:.50}]},
+  {id:'core', x0:1.65,x1:4.93,r:1.12,half:1, moves:[{v:[0,1.95,0], a:.44,b:.62},{v:[-.25,0,0],a:.62,b:.80}]},
+  {id:'core', x0:1.65,x1:4.93,r:1.12,half:-1,moves:[{v:[0,-1.95,0],a:.44,b:.62},{v:[-.25,0,0],a:.62,b:.80}]},
+];
+const PARTS = [...LINE,...SHELLS];
+const offsetAt = (q,p)=>{ const o=[0,0,0];
+  for(const m of q.moves){ const k=ease((p-m.a)/(m.b-m.a)); o[0]+=m.v[0]*k; o[1]+=m.v[1]*k; o[2]+=m.v[2]*k; }
+  return o; };
+const BLADE = {a:.84,b:1, r:.79, scale:5.4, at:[1.55,3.35,.5]};     // the one turbine blade that comes out to meet you
+const line = id=>LINE.find(q=>q.id===id);
+
+// Outline of everything at opening p, for framing (engine space, centred on MID).
+function outline(p){
+  const pts=[];
+  for(const q of PARTS){
+    const o=offsetAt(q,p), n=q.half?6:12, a0=q.half?(q.half>0?-90:90):0, sp=q.half?180:360;
+    for(const x of [q.x0,q.x1]) for(let i=0;i<=n;i++){ const f=(a0+sp*i/n)*D2R;
+      // the plug and spinner are cones: their tips are points
+      const r=(q.id==='plug'&&x===q.x1)||(q.id==='spinner'&&x===q.x0)?.02:q.r;
+      pts.push([x+o[0]-MID, r*Math.cos(f)+o[1], r*Math.sin(f)+o[2]]); }
+  }
+  const k=ease((p-BLADE.a)/(BLADE.b-BLADE.a));
+  if(k>0){ const h=line('hpt'), hx=4.8+offsetAt(h,p)[0]-MID;
+    for(const s of [-1,1]) for(const t of [-1,1]) pts.push([hx+BLADE.at[0]*k+s*.95*k, BLADE.at[1]*k+t*1.35*k, BLADE.at[2]*k]); }
+  return pts;
+}
+// Closed-form framing: the nearest camera along dir that keeps every point inside the free part of the screen.
+function frame(pts, dir, up, fovY, aspect, inset){   // inset = {l,r,t,b} as fractions of the half screen
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const nrm=a=>{const l=Math.hypot(...a);return a.map(v=>v/l);};
+  const R=nrm(cross(up,dir)), U=cross(dir,R), ky=Math.tan(fovY/2), kx=ky*aspect;
+  const kr=kx*(1-inset.r), kl=kx*(1-inset.l), kt=ky*(1-inset.t), kb=ky*(1-inset.b);
+  let ar=-1e9,al=-1e9,bt=-1e9,bb=-1e9;
+  for(const P of pts){ const a=dot(P,R), b=dot(P,U), c=dot(P,dir);
+    ar=Math.max(ar,a+kr*c); al=Math.max(al,-a+kl*c); bt=Math.max(bt,b+kt*c); bb=Math.max(bb,-b+kb*c); }
+  const D=Math.max((ar+al)/(kr+kl),(bt+bb)/(kt+kb));
+  const ta=((ar-kr*D)+(kl*D-al))/2, tb=((bt-kt*D)+(kb*D-bb))/2;
+  return {R,U,D,ta,tb,ky,kx};
+}
+
+// Surface of revolution about X. pts = [x,r] pairs; outside runs front to back, inside back to front.
+function revolve(pts,{phi0=0,phi1=360,seg=96,closed=false,crease=32}={}){
+  const P=closed?[...pts,pts[0]]:pts, n=P.length-1, segs=[];
+  for(let i=0;i<n;i++){ const dx=P[i+1][0]-P[i][0], dr=P[i+1][1]-P[i][1], l=Math.hypot(dx,dr)||1; segs.push([-dr/l,dx/l,l]); }
+  const cc=Math.cos(crease*D2R), soft=(A,B)=>{ if(!A||!B||A[0]*B[0]+A[1]*B[1]<cc) return null; const x=A[0]+B[0],y=A[1]+B[1],l=Math.hypot(x,y); return [x/l,y/l]; };
+  const pos=[],nor=[],uv=[],idx=[]; let run=0; const len=segs.reduce((s,q)=>s+q[2],0);
+  const m=Math.max(3,Math.round(seg*(phi1-phi0)/360));
+  for(let i=0;i<n;i++){
+    const s=segs[i], prev=i?segs[i-1]:closed?segs[n-1]:null, next=i<n-1?segs[i+1]:closed?segs[0]:null;
+    const n0=soft(prev,s)||s, n1=soft(s,next)||s, base=pos.length/3;
+    for(let j=0;j<=m;j++){ const f=(phi0+(phi1-phi0)*j/m)*D2R, c=Math.cos(f), z=Math.sin(f);
+      for(const [q,N,v] of [[P[i],n0,run/len],[P[i+1],n1,(run+s[2])/len]]){ pos.push(q[0],q[1]*c,q[1]*z); nor.push(N[0],N[1]*c,N[1]*z); uv.push(f/TAU,v); } }
+    for(let j=0;j<m;j++){ const a=base+j*2; idx.push(a,a+2,a+1, a+1,a+2,a+3); }
+    run+=s[2];
+  }
+  return {pos,nor,uv,idx};
+}
+// The two flat faces left where a shell is cut lengthwise.
+function cutFaces(xs,outer,inner,phi0,phi1){
+  const pos=[],nor=[],uv=[],idx=[];
+  for(const [deg,s] of [[phi0,-1],[phi1,1]]){ const f=deg*D2R,c=Math.cos(f),z=Math.sin(f),base=pos.length/3;
+    xs.forEach((x,i)=>{ for(const r of [inner[i],outer[i]]){ pos.push(x,r*c,r*z); nor.push(0,-z*s,c*s); uv.push(0,0);} });
+    for(let i=0;i<xs.length-1;i++){ const a=base+i*2; s>0?idx.push(a,a+2,a+1,a+1,a+2,a+3):idx.push(a,a+1,a+2,a+1,a+3,a+2); } }
+  return {pos,nor,uv,idx};
+}
+// Lofted aerofoil. b1/b2 are the metal angles where air enters and leaves, so each row really turns the air the right way.
+function blade({r0,r1,c0,c1,in0,in1=in0,out0,out1=out0,t0=.1,t1=t0,rows=5,n=12,sweep=()=>0}){
+  const N=n*2, pos=[],uv=[],idx=[], STEPS=16;
+  for(let j=0;j<=rows;j++){ const t=j/rows, r=mix(r0,r1,t), c=mix(c0,c1,t), a=mix(in0,in1,t)*D2R, b=mix(out0,out1,t)*D2R, th=mix(t0,t1,t)*c;
+    const cam=[[0,0]]; for(let i=0;i<STEPS;i++){ const g=mix(a,b,(i+.5)/STEPS); cam.push([cam[i][0]+c/STEPS*Math.cos(g),cam[i][1]+c/STEPS*Math.sin(g)]); }
+    const at=s=>{ const f=clamp(s)*STEPS,i=Math.min(STEPS-1,f|0),q=f-i; return [mix(cam[i][0],cam[i+1][0],q),mix(cam[i][1],cam[i+1][1],q)]; };
+    const mid=at(.45);
+    for(let k=0;k<=N;k++){ const u=k/N, s=(1+Math.cos(TAU*u))/2, side=u<.5?1:-1, q=at(s), g=mix(a,b,s);
+      const h=th*(1.299*Math.sqrt(s)*(1-s)+.035*s)*(k===0||k===N?0:1)*side;
+      const x=q[0]-mid[0]-Math.sin(g)*h+sweep(t), w=(q[1]-mid[1]+Math.cos(g)*h)/r;
+      pos.push(x,r*Math.cos(w),r*Math.sin(w)); uv.push(u,t); } }
+  const W=N+1;
+  for(let j=0;j<rows;j++) for(let k=0;k<N;k++){ const a=j*W+k; idx.push(a,a+1,a+W, a+1,a+W+1,a+W); }
+  const cap=pos.length/3; for(let k=0;k<=N;k++){ const s=(rows*W+k)*3; pos.push(pos[s],pos[s+1],pos[s+2]); uv.push(k/N,1); }
+  for(let k=0;k<n;k++) idx.push(cap+k,cap+k+1,cap+N-k, cap+k+1,cap+N-k-1,cap+N-k);
+  let vol=0; const v=i=>[pos[i*3],pos[i*3+1]-r0,pos[i*3+2]];
+  for(let i=0;i<rows*N*6;i+=3){ const A=v(idx[i]),B=v(idx[i+1]),C=v(idx[i+2]);
+    vol+=A[0]*(B[1]*C[2]-B[2]*C[1])-A[1]*(B[0]*C[2]-B[2]*C[0])+A[2]*(B[0]*C[1]-B[1]*C[0]); }
+  if(vol<0) for(let i=0;i<idx.length;i+=3){ const q=idx[i+1]; idx[i+1]=idx[i+2]; idx[i+2]=q; }
+  return {pos,uv,idx};
+}
+
+// The air. Each knot rides on a part, so when the parts separate the stream stretches across the gaps with them.
+// [part, closed x, inner r, outer r, heat 0..1, turn in degrees, slowness]
+const CORE_AIR=[
+  ['lip',-4.7,.0,1.25,0,0,1],['lip',-1.25,.12,.98,0,0,1],['spinner',-.3,.66,1.08,0,0,1],['fan',-.29,.68,1.06,0,0,1],
+  ['fan',.36,.71,1.05,.03,22,1],['booster',.58,.71,1.01,.04,26,1],['booster',1.52,.66,.93,.12,40,1.1],['hpc',1.68,.52,.90,.14,44,1.1],
+  ['hpc',3.28,.575,.66,.36,90,1.2],['comb',3.45,.62,.78,.45,92,1.6],['comb',3.78,.61,.83,1,98,2],['comb',4.34,.65,.88,.95,106,1.4],
+  ['hpt',4.92,.66,.93,.78,140,1],['lpt',6.22,.68,1.18,.52,175,.8],['nozzle',7.0,.5,.93,.48,180,.6],['plug',10.6,.12,1.1,.12,190,.6]];
+const COLD_AIR=[
+  ['lip',-4.7,1.3,2.9,0,0,1],['lip',-1.5,1.0,1.95,0,0,1],['fan',-.3,1.12,1.96,0,0,.9],['fan',.36,1.13,1.97,.04,24,.9],
+  ['case',.85,1.19,1.99,.05,34,.9],['case',1.4,1.2,2.0,.05,38,.9],['hpc',2.4,1.42,1.96,.05,38,.8],['comb',3.3,1.44,1.9,.05,38,.7],['plug',8.6,1.35,2.15,.02,40,.6]];
+const KN=16;
+function airKnots(list){ // travel time to each knot, 0..1
+  const T=[0]; for(let i=1;i<list.length;i++){ const [A,B]=[list[i-1],list[i]], c=B[1]-A[1], o=c+line(B[0]).open-line(A[0]).open;
+    T.push(T[i-1]+(.4*c+.6*o)*(A[6]+B[6])/2+.02); }
+  const e=T[T.length-1]; return T.map(v=>v/e);
+}
+// Two shafts, each a set of nested sleeves that slide longer, so turbine and compressor stay joined at every opening.
+const SHAFTS=[
+  {id:'n1',from:['fan',.08],to:['lpt',5.7],len:4.75,radii:[.10,.132,.164]},
+  {id:'n2',from:['hpc',3.0],to:['hpt',4.72],len:1.62,radii:[.222,.262,.302]}];
+const sleeves=(s,p)=>{ const a=s.from[1]+offsetAt(line(s.from[0]),p)[0], b=s.to[1]+offsetAt(line(s.to[0]),p)[0], n=s.radii.length;
+  return s.radii.map((_,i)=>mix(a+s.len/2,b-s.len/2,i/(n-1))); };
+
+// What drives what. Flame heats the gas, gas turns the turbines, turbines turn the compressor and the fan.
+function stepEngine(e,dt){
+  if(e.fuel && e.core<.24) e.starter=true;             // too slow to feed a flame: the starter motor turns the core
+  if(!e.fuel || e.core>.3) e.starter=false;
+  const lit=e.fuel && !e.starter;
+  e.flame+=((lit?1:0)-e.flame)*(1-Math.exp(-dt*(lit?3:7)));
+  e.core+=(e.flame*(.35+.65*e.core)+(e.starter?.16:0)-e.core*e.core-.02*(e.core>0?1:0)*(1-e.flame))*dt/1.5;
+  e.fan +=(e.flame*e.core-e.fan*e.fan-.012*(e.fan>0?1:0)*(1-e.flame))*dt/3.2;
+  e.core=clamp(e.core,0,1.05); e.fan=clamp(e.fan,0,1.05);
+  e.hot+=(e.flame-e.hot)*(1-Math.exp(-dt/1.6));        // metal cools more slowly than gas
+}
+/*PURE-END*/
+
+const INFO = {
+  lip:['Inlet','Slows and smooths the air before the fan meets it.'],
+  cowl:['Cowl','Forms the cold duct. Its narrowing tail turns the fan’s air into a fast jet.'],
+  spinner:['Spinner','Parts the air at the hub. The painted swirl shows ground crew that it is turning.'],
+  fan:['Fan','Makes most of the thrust, by pushing air around the hot core instead of through it.'],
+  case:['Fan case and guide vanes','Strong enough to catch a broken blade. The fixed vanes take the swirl out of the fan’s air.'],
+  booster:['Low-pressure compressor','Three stages on the fan’s own shaft give the core air its first squeeze.'],
+  hpc:['High-pressure compressor','Eight stages squeeze the air tighter each time, so the blades get shorter towards the back.'],
+  core:['Core case','Splits lengthwise. Its fixed vanes turn the spin from each row of blades into pressure.'],
+  comb:['Combustor','Fuel burns here without a pause. Click it to cut the fuel or light it again.'],
+  hpt:['High-pressure turbine','The hottest gas hits it first. It turns the compressor through the bronze shaft.'],
+  lpt:['Low-pressure turbine','Four wider stages take what energy is left and turn the big fan through the steel shaft.'],
+  nozzle:['Turbine case and nozzle','Narrows so the hot gas leaves fast and adds the rest of the thrust.'],
+  plug:['Exhaust cone','Fills the space behind the turbine so the jet closes smoothly.'],
+  blade:['One turbine blade, enlarged','It works in gas hotter than its own melting point. Cool air from its pinholes keeps it solid.'],
+  n1:['Fan shaft','Steel, running the full length. It slides longer as the engine opens, so the last turbine still turns the fan.'],
+  n2:['Core shaft','Bronze and hollow. It joins the first turbine to the compressor, and the fan shaft runs inside it.'],
+};
+const STAGES = [
+  [0,'Running, closed','Cold air goes in at the front. Point at a part to see what it does.'],
+  [.05,'The cowl comes off','Most of the air never reaches the fire. It runs down this outer duct.'],
+  [.29,'The fan moves forward','It keeps turning, because the turbine at the back is still joined to it.'],
+  [.46,'The core case splits','Rows of fixed vanes lift away from the rows of spinning blades.'],
+  [.62,'The core spreads out','Squeeze, burn, turn: the same air crosses every gap.'],
+  [.86,'One blade comes out','It works in gas hotter than its own melting point. Cool air from its pinholes keeps it solid.'],
+];
+
+/* ---------- renderer, studio, light ---------- */
+const canvas=document.getElementById('c'), $=id=>document.getElementById(id);
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.NeutralToneMapping; renderer.toneMappingExposure=1;
+let dpr=Math.min(devicePixelRatio||1,2);
+const scene=new THREE.Scene(), EDGE='#174049';
+scene.background=new THREE.Color(EDGE);
+const camera=new THREE.PerspectiveCamera(27,1,.5,200);
+
+{ // reflections: a studio of soft boxes, so the metal has something bright to show
+  const s=new THREE.Scene();
+  const box=(w,h,x,y,z,c,k)=>{ const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:new THREE.Color(c).multiplyScalar(k),side:THREE.DoubleSide})); m.position.set(x,y,z); m.lookAt(0,0,0); s.add(m); };
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(40,24,16),new THREE.MeshBasicMaterial({color:new THREE.Color('#5d7f83').multiplyScalar(.75),side:THREE.BackSide})));
+  box(30,11,0,19,8,'#ffffff',8); box(9,26,-23,3,11,'#fffaf0',7); box(7,22,24,4,8,'#e9f6ff',5);
+  box(36,3,0,-13,14,'#cfe4e6',2.2); box(26,5,0,9,-24,'#dff3ff',5); box(3,18,-9,2,26,'#ffffff',3);
+  const g=new THREE.PMREMGenerator(renderer); scene.environment=g.fromScene(s,.02).texture; g.dispose();
+}
+const key=new THREE.DirectionalLight('#fff6e8',2.6); key.position.set(-11,13,18); key.castShadow=true;
+key.shadow.mapSize.set(2048,2048); key.shadow.normalBias=.03; key.shadow.bias=-.0004; key.shadow.radius=5;
+Object.assign(key.shadow.camera,{left:-14,right:14,top:14,bottom:-14,near:4,far:50});
+const rim=new THREE.DirectionalLight('#bfe9ff',1.6); rim.position.set(10,7,-14);
+scene.add(key,rim,new THREE.HemisphereLight('#e6f4f4','#38595c',.55));
+
+const paper=(w,h,draw)=>{ const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'),w,h);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=8; t.wrapS=t.wrapT=THREE.RepeatWrapping; return t; };
+const wallMat=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,map:paper(1024,1024,(g,w,h)=>{
+  g.fillStyle=EDGE; g.fillRect(0,0,w,h);
+  const r=g.createRadialGradient(w*.48,h*.45,0,w*.5,h*.5,w*.5);
+  r.addColorStop(0,'#6fa5a5'); r.addColorStop(.35,'#4b8387'); r.addColorStop(.7,'#26565f'); r.addColorStop(1,EDGE);
+  g.fillStyle=r; g.fillRect(0,0,w,h);
+  const d=g.getImageData(0,0,w,h); for(let i=0;i<d.data.length;i+=4){ const n=(Math.random()-.5)*3; d.data[i]+=n; d.data[i+1]+=n; d.data[i+2]+=n; } g.putImageData(d,0,0);
+})});
+const wall=new THREE.Mesh(new THREE.PlaneGeometry(64,46),wallMat); wall.position.z=-9; wall.renderOrder=-2; scene.add(wall);
+const shadeMat=new THREE.ShadowMaterial({opacity:.3,color:'#05191d'});
+const shade=new THREE.Mesh(new THREE.PlaneGeometry(64,46),shadeMat); shade.position.z=-8.98; shade.renderOrder=-1; shade.receiveShadow=true; scene.add(shade);
+
+/* ---------- materials: every part gets its own copies so it can light up alone ---------- */
+const perforated=paper(256,256,(g,w,h)=>{ g.fillStyle='#c9cfcd'; g.fillRect(0,0,w,h); g.fillStyle='#6f7b7c';
+  for(let y=0;y<16;y++) for(let x=0;x<16;x++){ g.beginPath(); g.arc((x+(y&1?.75:.25))*16,(y+.5)*16,3.1,0,7); g.fill(); } });
+perforated.repeat.set(24,5);
+const holes=glow=>paper(1024,256,(g,w,h)=>{ g.fillStyle=glow?'#1c0701':'#b8a48e'; g.fillRect(0,0,w,h);
+  for(let y=0;y<9;y++) for(let x=0;x<64;x++){ const X=(x+(y&1?.5:0))*16+4,Y=(y+.5)*h/9,r=y%3===1?5:2.6; g.fillStyle=glow?'#ffb45a':'#2a2019'; g.beginPath(); g.arc(X,Y,r,0,7); g.fill(); } });
+const ROWS=11, HOLE_U=[.5,.462,.538,.40,.60,.29,.71];
+const bladeSkin=glow=>paper(1024,512,(g,w,h)=>{
+  if(glow){ const r=g.createLinearGradient(0,0,w,0); [[0,'#ff7a1e'],[.25,'#d8420c'],[.5,'#ffa040'],[.75,'#d8420c'],[1,'#ff7a1e']].forEach(s=>r.addColorStop(...s)); g.fillStyle=r; }
+  else g.fillStyle='#b7a694';
+  g.fillRect(0,0,w,h);
+  for(let j=0;j<ROWS;j++) HOLE_U.forEach((u,i)=>{ const y=(j+.5+(i%2?.25:-.25))*h/ROWS, x=u*w, dir=u<.5?-1:1;
+    if(glow){ const L=w*.17, s=g.createLinearGradient(x,0,x+dir*L,0); s.addColorStop(0,'rgba(38,10,8,.95)'); s.addColorStop(1,'rgba(38,10,8,0)'); g.fillStyle=s; g.fillRect(dir<0?x-L:x,y-9,L,18); }
+    g.fillStyle=glow?'#000':'#17100c'; g.beginPath(); g.ellipse(x,y,5,6,0,0,7); g.fill(); });
+});
+const BASE={
+  steel:()=>new THREE.MeshStandardMaterial({color:'#c6ccd0',metalness:1,roughness:.3}),
+  titan:()=>new THREE.MeshStandardMaterial({color:'#a9bac2',metalness:1,roughness:.36}),
+  fan:()=>new THREE.MeshPhysicalMaterial({color:'#ffffff',vertexColors:true,metalness:.75,roughness:.32,clearcoat:.5,clearcoatRoughness:.25}),
+  bronze:()=>new THREE.MeshStandardMaterial({color:'#cf9558',metalness:1,roughness:.33}),
+  nickel:()=>new THREE.MeshStandardMaterial({color:'#b9a48f',metalness:1,roughness:.4}),
+  dark:()=>new THREE.MeshStandardMaterial({color:'#66727a',metalness:.9,roughness:.46}),
+  paint:()=>new THREE.MeshPhysicalMaterial({color:'#efeee6',metalness:0,roughness:.38,clearcoat:1,clearcoatRoughness:.12}),
+  chrome:()=>new THREE.MeshStandardMaterial({color:'#f3f5f6',metalness:1,roughness:.12}),
+  liner:()=>new THREE.MeshStandardMaterial({color:'#ffffff',map:perforated,metalness:.2,roughness:.6}),
+  hot:()=>new THREE.MeshStandardMaterial({color:'#ff5b1f',metalness:0,roughness:.45}),
+  white:()=>new THREE.MeshStandardMaterial({color:'#fbfaf4',metalness:0,roughness:.5,side:THREE.DoubleSide}),
+  can:()=>new THREE.MeshStandardMaterial({map:holes(false),metalness:.85,roughness:.42,emissive:'#ffffff',emissiveMap:holes(true),emissiveIntensity:0}),
+  blade:()=>new THREE.MeshStandardMaterial({map:bladeSkin(false),metalness:.8,roughness:.36,emissive:'#ffffff',emissiveMap:bladeSkin(true),emissiveIntensity:0}),
+};
+const own={};                                   // own[part][name] -> material
+const mat=(part,name)=>{ own[part]??={}; return own[part][name]??=tag(BASE[name](),part,name); };
+const tag=(m,part,name)=>{ m.userData.part=part; m.userData.name=name; return m; };
+// instanced rows use a twin of the material, so three.js never has to swap programs on one material mid-frame
+const twin=m=>{ const {part,name}=m.userData, k=name+'~'; return own[part][k]??=tag(m.clone(),part,k); };
+const heatMat=(part,name,k)=>{ const m=mat(part,name); if(!m.userData.k){ if(!m.emissiveMap) m.emissive.set('#ff4a12'); m.userData.k=k; } return m; };
+
+/* ---------- mesh helpers ---------- */
+const geo=d=>{ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(d.pos,3)); g.setAttribute('uv',new THREE.Float32BufferAttribute(d.uv,2));
+  g.setIndex(d.idx); d.nor?g.setAttribute('normal',new THREE.Float32BufferAttribute(d.nor,3)):g.computeVertexNormals(); return g; };
+const mesh=(parent,g,m)=>{ const o=new THREE.Mesh(g,m); o.castShadow=o.receiveShadow=true; parent.add(o); return o; };
+const spin=(parent,pts,m,opt)=>mesh(parent,geo(revolve(pts,opt)),m);
+const shellPts=(xs,o,i)=>[...xs.map((x,k)=>[x,o[k]]),...xs.map((x,k)=>[x,i[k]]).reverse()];
+const shell=(parent,xs,o,i,m,opt={},cut)=>{ const q=spin(parent,shellPts(xs,o,i),m,{closed:true,...opt}); if(cut) mesh(parent,geo(cutFaces(xs,o,i,opt.phi0,opt.phi1)),cut); return q; };
+const hoop=(parent,x,R,t,m,opt={})=>spin(parent,Array.from({length:8},(_,k)=>[x-t*Math.cos(k/8*TAU),R+t*Math.sin(k/8*TAU)]),m,{closed:true,crease:60,...opt});
+const M4=new THREE.Matrix4(), M5=new THREE.Matrix4();
+// n copies around the axis; angles (in turns) can be filtered for split cases
+function ringOf(parent,g,m,n,x=0,{skip,phase=0,radial=0}={}){
+  const list=[]; for(let i=0;i<n;i++){ const a=(i+phase)/n; if(!skip||!skip(a,i)) list.push(a); }
+  const o=new THREE.InstancedMesh(g,twin(m),list.length); o.castShadow=o.receiveShadow=true;
+  list.forEach((a,i)=>{ M4.makeRotationX(a*TAU); M4.multiply(M5.makeTranslation(x,radial,0)); o.setMatrixAt(i,M4); });
+  o.instanceMatrix.needsUpdate=true; o.computeBoundingSphere(); parent.add(o); return o;
+}
+const boltG=new THREE.CylinderGeometry(.016,.016,.035,6).rotateZ(Math.PI/2);
+const bolts=(parent,part,x,r,n,skip)=>ringOf(parent,boltG,mat(part,'dark'),n,x,{skip,radial:r,phase:.5});
+const notIn=half=>a=>{ const c=Math.cos(a*TAU); return half>0?c<=0.001:c>=-0.001; };
+
+/* ---------- the engine ---------- */
+const rig=new THREE.Group(), eng=new THREE.Group(); scene.add(rig); rig.add(eng); eng.position.x=-MID;
+const nodes=PARTS.map(q=>{ const g=new THREE.Group(), rot=new THREE.Group(); g.add(rot); eng.add(g); return {q,g,rot,home:null}; });
+const N=(id,half=0)=>nodes.find(n=>n.q.id===id&&(n.q.half||0)===half);
+
+{ // inlet: polished lip, painted skin, perforated duct
+  const {g}=N('lip'), nose=[]; for(let i=0;i<=20;i++){ const t=(-90+i*9)*D2R; nose.push([-1.55-.35*Math.cos(t),2.17+.18*Math.sin(t)]); }
+  spin(g,nose,mat('lip','chrome'),{seg:128});
+  spin(g,[[-.5,2.06],[-.9,2.02],[-1.25,1.985],[-1.55,1.99]],mat('lip','liner'),{seg:128});
+  spin(g,[[-1.55,2.35],[-1.1,2.4],[-.5,2.42],[-.5,2.06]],mat('lip','paint'),{seg:128});
+  spin(g,[[-.86,2.418],[-.72,2.424]],mat('lip','hot'),{seg:128});
+  bolts(g,'lip',-.49,2.24,40);
+}
+for(const h of [1,-1]){ // cowl halves: outer skin, duct wall and the inner cowl around the core
+  const {g}=N('cowl',h), opt={phi0:h>0?-90:90,phi1:h>0?90:270,seg:128}, P=mat('cowl','paint');
+  shell(g,COWL_X,COWL_O,COWL_I,P,opt,mat('cowl','hot'));
+  spin(g,COWL_X.slice(4).map((x,i)=>[x,COWL_I[i+4]-.004]).reverse(),mat('cowl','liner'),opt);
+  shell(g,ICOWL_X,ICOWL_O,ICOWL_O.map(r=>r-.035),mat('cowl','titan'),opt,mat('cowl','hot'));
+  for(const x of [.62,1.9]) spin(g,[[x,table(COWL_X,COWL_O,x)+.003],[x+.018,table(COWL_X,COWL_O,x+.018)+.003]],mat('cowl','dark'),opt);   // panel lines
+  const strut=new THREE.BoxGeometry(.9,.72,.05); strut.translate(2.45,1.68,0);
+  for(const a of h>0?[-50,0,50]:[130,180,230]){ const s=mesh(g,strut,P); s.rotation.x=a*D2R; }
+  const latch=new THREE.BoxGeometry(.2,.05,.03);
+  for(const x of [0,.75,1.5,2.3]) for(const s of [-1,1]) mesh(g,latch,mat('cowl','steel')).position.set(x,h*.05,s*(table(COWL_X,COWL_O,x)+.004));
+}
+{ // spinner with its painted swirl
+  const {rot}=N('spinner'), R=t=>.62*Math.pow(Math.sin(t*Math.PI/2),.86), pts=[]; for(let i=0;i<=22;i++) pts.push([-1+.7*i/22,R(i/22)]);
+  spin(rot,[...pts,[-.3,.17]],mat('spinner','dark'),{seg:72});
+  const pos=[],uv=[],idx=[],K=70; for(let i=0;i<=K;i++){ const t=i/K, a=t*TAU*.95, w=.15*Math.sin(Math.PI*Math.min(1,t*1.05+.02))+.004, c=.14+.6*t;
+    for(const s of [-1,0,1]){ const q=clamp(c+s*w/2,.01,.99), r=R(q)+.006; pos.push(-1+.7*q-.005,r*Math.cos(a),r*Math.sin(a)); uv.push(t,s); }
+    if(i<K){ const b=i*3; idx.push(b,b+3,b+1,b+1,b+3,b+4,b+1,b+4,b+2,b+2,b+4,b+5); } }
+  mesh(rot,geo({pos,uv,idx}),mat('spinner','white')).castShadow=false;
+}
+{ // fan: 22 wide swept blades with bright leading edges
+  const {rot}=N('fan'), d=blade({r0:.6,r1:2.0,c0:.5,c1:.86,in0:-34,in1:-64,out0:4,out1:-54,t0:.13,t1:.035,rows:22,n:18,sweep:t=>.1*Math.sin(t*Math.PI*1.15)-.13*t*t});
+  const g=geo(d), col=[]; for(let i=0;i<d.uv.length;i+=2){ const e=Math.abs(d.uv[i]-.5)<.1; col.push(...(e?[.95,.95,.93]:[.27,.36,.40])); }
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  ringOf(rot,g,mat('fan','fan'),22);
+  spin(rot,[[-.29,.17],[-.29,.6],[-.1,.63],[.42,.705],[.42,.6],[.2,.52],[.2,.17]],mat('fan','titan'),{closed:true});
+  bolts(rot,'fan',-.3,.42,20);
+}
+{ // fan case, outlet guide vanes, splitter, and the pipes and boxes that live on the outside
+  const {g}=N('case'), S=mat('case','steel'), T=mat('case','titan'), Dk=mat('case','dark');
+  shell(g,[-.5,.1,.8,1.42],[2.11,2.12,2.11,2.10],[2.045,2.045,2.045,2.045],T,{seg:128});
+  for(const x of [-.46,-.12,.18,.48,1.36]) shell(g,[x-.025,x+.025],[2.165,2.165],[2.10,2.10],S,{seg:128});
+  for(const x of [-.42,1.32]) bolts(g,'case',x,2.14,64);
+  ringOf(g,geo(blade({r0:1.13,r1:2.05,c0:.36,c1:.42,in0:38,in1:32,out0:-2,t0:.1,t1:.08,rows:6,n:12})),S,38,1.08);
+  shell(g,[.5,.58,.9,1.42],[1.075,1.105,1.14,1.165],[1.068,1.055,1.02,.985],S,{seg:112});
+  hoop(g,.0,2.165,.018,mat('case','hot'),{phi0:100,phi1:250}); hoop(g,.65,2.15,.024,S,{phi0:70,phi1:290}); hoop(g,.76,2.145,.014,Dk,{phi0:20,phi1:240});
+  const bx=(w,d,x,a,m)=>{ const b=mesh(g,new THREE.BoxGeometry(w,.08,d).translate(x,2.14,0),m); b.rotation.x=a*D2R; };
+  bx(.7,.34,.62,180,Dk); bx(.34,.26,.62,162,S); bx(.3,.3,.66,199,S); bx(.42,.3,.95,75,Dk); bx(.26,.2,.98,60,S); bx(.22,.4,.96,112,S);
+}
+{ // low-pressure compressor
+  const {g,rot}=N('booster'), xs=[.68,.98,1.28], hub=x=>mix(.70,.645,(x-.6)/.9), tip=x=>mix(1.03,.955,(x-.6)/.9);
+  spin(rot,[[.58,.6],[.58,.70],[1.46,.65],[1.46,.56],[1.06,.5],[1.06,.18],[.98,.18],[.98,.5]],mat('booster','titan'),{closed:true});
+  xs.forEach((x,i)=>{
+    ringOf(rot,geo(blade({r0:hub(x)-.02,r1:tip(x),c0:.17,c1:.17,in0:-46,in1:-56,out0:-20,out1:-38,t0:.1,t1:.06,rows:4,n:8})),mat('booster','steel'),36+i*4,x);
+    const y=x+.15; ringOf(g,geo(blade({r0:hub(y)+.012,r1:tip(y),c0:.13,c1:.13,in0:42,out0:4,t0:.1,rows:2,n:8})),mat('booster','dark'),40+i*4,y);
+    shell(g,[y-.045,y+.045],[tip(y)+.012,tip(y)+.01],[tip(y)-.008,tip(y)-.01],mat('booster','dark'));
+  });
+}
+const HX=i=>1.79+i*.198, hpHub=x=>mix(.50,.565,(x-1.68)/1.6), hpTip=x=>table(CORE_X,CORE_O,x)-.05;
+{ // high-pressure compressor rotor: bronze marks the core spool
+  const {rot}=N('hpc');
+  spin(rot,[[1.68,.36],[1.68,.44],[1.71,.5],[3.24,.565],[3.3,.54],[3.3,.36]],mat('hpc','bronze'),{closed:true});
+  for(let i=0;i<8;i++){ const x=HX(i); ringOf(rot,geo(blade({r0:hpHub(x)-.015,r1:hpTip(x),c0:.115,c1:.11,in0:-50,in1:-58,out0:-22,out1:-40,t0:.1,t1:.06,rows:i<4?4:2,n:7})),mat('hpc','steel'),30+i*2,x);
+    spin(rot,[[x+.07,hpHub(x+.07)+.004],[x+.082,hpHub(x)+.018],[x+.094,hpHub(x+.094)+.004]],mat('hpc','dark')); }
+  bolts(rot,'hpc',1.675,.4,16); bolts(rot,'hpc',3.305,.45,16);
+}
+for(const h of [1,-1]){ // core case halves, each carrying half of every ring of fixed vanes, and half the fuel ring
+  const {g}=N('core',h), opt={phi0:h>0?-90:90,phi1:h>0?90:270}, S=mat('core','titan'), skip=notIn(h);
+  shell(g,CORE_X,CORE_O,CORE_O.map(r=>r-.035),S,opt,mat('core','hot'));
+  for(let i=0;i<8;i++){ const x=HX(i)+.1; if(x>3.24) continue;
+    ringOf(g,geo(blade({r0:hpHub(x)+.022,r1:hpTip(x)+.02,c0:.09,c1:.09,in0:44,out0:5,t0:.11,rows:2,n:6})),mat('core','steel'),36+i*2,x,{skip,phase:.5});
+    if(i<4){ const R=table(CORE_X,CORE_O,x); shell(g,[x+.035,x+.06],[R+.05,R+.05],[R+.03,R+.03],mat('core','steel'),opt);
+      ringOf(g,new THREE.BoxGeometry(.09,.045,.012),mat('core','dark'),36+i*2,x+.015,{skip,phase:.5,radial:R+.02}); } }
+  for(const x of [1.67,3.3,4.42,4.9]){ const R=table(CORE_X,CORE_O,x); shell(g,[x-.018,x+.018],[R+.05,R+.05],[R-.005,R-.005],S,opt); bolts(g,'core',x+.02,R+.025,48,skip); }
+  hoop(g,3.6,1.09,.02,mat('core','hot'),{...opt,phi0:opt.phi0+3,phi1:opt.phi1-3});
+  ringOf(g,new THREE.CylinderGeometry(.016,.024,.17,8),mat('core','hot'),18,3.6,{skip,phase:.5,radial:1.0});
+  ringOf(g,new THREE.CylinderGeometry(.04,.045,.05,6),mat('core','steel'),18,3.6,{skip,phase:.5,radial:1.0});
+}
+/* combustor: cut open on the viewer's side, with a real ring of fire inside */
+const noise=`float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}`;
+const flameMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,uniforms:{uT:{value:0},uK:{value:1}},
+  vertexShader:`varying vec3 vP;varying vec2 vU;void main(){vP=position;vU=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform float uT,uK;varying vec3 vP;varying vec2 vU;${noise}
+  void main(){float v=vU.y;vec3 q=vec3(vP.x*7.-uT*5.5,vP.yz*8.);
+    float n=n3(q)*.6+n3(q*2.1+3.)*.3+n3(q*4.3)*.15;
+    float jet=pow(.5+.5*cos(vU.x*6.28318*18.-3.14159),1.6);
+    float body=smoothstep(.0,.07,v)*(1.-smoothstep(.55,1.,v));
+    float a=body*smoothstep(.25,.8,n+jet*.42*(1.-v)-v*.18);
+    vec3 c=mix(vec3(1.,.93,.7),vec3(1.,.42,.07),smoothstep(.05,.75,v+(.5-n)*.5));
+    c=mix(c,vec3(.45,.7,1.),(1.-smoothstep(.0,.14,v))*.7);
+    gl_FragColor=vec4(c*a*1.15*uK,a*uK);}`});
+const COMB_X=[3.45,3.6,4.0,4.34], COMB_O=[.84,.885,.905,.885];
+{
+  const {g}=N('comb'), C=heatMat('comb','can',1.3), W={phi0:152,phi1:398};
+  shell(g,COMB_X,COMB_O,COMB_O.map(r=>r-.018),C,W,mat('comb','hot'));
+  spin(g,[[3.45,.585],[3.65,.575],[4.0,.585],[4.34,.63],[4.34,.612],[4.0,.567],[3.65,.557],[3.45,.567]],C,{closed:true});
+  spin(g,[[3.45,.57],[3.4,.64],[3.4,.78],[3.45,.84],[3.47,.84],[3.43,.77],[3.43,.65],[3.47,.57]],mat('comb','nickel'),{closed:true});
+  ringOf(g,new THREE.CylinderGeometry(.052,.062,.07,14).rotateZ(Math.PI/2),mat('comb','steel'),18,3.43,{radial:.71,phase:.5});
+  ringOf(g,new THREE.CylinderGeometry(.022,.022,.1,10).rotateZ(Math.PI/2),mat('comb','hot'),18,3.42,{radial:.71,phase:.5});
+  for(const r of [.64,.70,.76,.81]){ const f=mesh(g,geo(revolve([[3.47,r-.01],[3.7,r],[4.0,r],[4.33,r+.02]],{seg:96})),flameMat); f.castShadow=f.receiveShadow=false; f.renderOrder=3; }
+}
+const fire=new THREE.PointLight('#ff7a2c',0,6,1.6); fire.position.set(3.9,.5,1.6); N('comb').g.add(fire);
+
+/* high-pressure turbine: fixed nozzle ring, then the hottest blades in the engine. Slot 0 belongs to the blade that comes out. */
+const hpBlade=(rows,n)=>blade({r0:.64,r1:.94,c0:.2,c1:.19,in0:34,in1:16,out0:-56,out1:-63,t0:.2,t1:.15,rows,n});
+const HPT_X=4.8, HPT_N=40;
+{
+  const {g,rot}=N('hpt'), G=heatMat('hpt','nickel',.32);
+  ringOf(g,geo(blade({r0:.65,r1:.95,c0:.2,c1:.22,in0:0,out0:64,t0:.2,rows:3,n:10})),G,30,4.51);
+  shell(g,[4.41,4.62],[.965,.965],[.945,.945],mat('hpt','titan'),{phi0:0,phi1:360}); shell(g,[4.41,4.62],[.655,.655],[.63,.63],mat('hpt','titan'));
+  ringOf(rot,geo(hpBlade(6,11)),heatMat('hpt','blade',.62),HPT_N,HPT_X,{skip:(a,i)=>i===0});
+  spin(rot,[[4.69,.3],[4.69,.36],[4.75,.42],[4.75,.56],[4.7,.6],[4.7,.645],[4.92,.645],[4.92,.6],[4.86,.56],[4.86,.42],[4.92,.36],[4.92,.3]],mat('hpt','bronze'),{closed:true});
+  bolts(rot,'hpt',4.755,.5,20);
+}
+const hero=new THREE.Group(); hero.matrixAutoUpdate=false; eng.add(hero);
+const heroMat=heatMat('blade','blade',.62);
+const filmMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{uT:{value:0},uK:{value:0}},
+  vertexShader:`varying vec2 vU;void main(){vU=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position+normal*.0045,1.);}`,
+  fragmentShader:`uniform float uT,uK;varying vec2 vU;void main(){float d=abs(vU.x-.5)*2.;float r=vU.y*${ROWS*2}.;float id=floor(r);
+    float s=1.-smoothstep(.12,.42,abs(fract(r)-.5));float ph=fract(d*2.2-uT*.75+fract(sin(id*12.9)*437.5));
+    float dash=smoothstep(.35,.95,ph)*(1.-smoothstep(.95,1.,ph));float a=s*dash*(1.-smoothstep(.45,1.,d))*uK;
+    gl_FragColor=vec4(vec3(.45,.88,1.)*a*1.5,a);}`});
+{
+  const g=geo(hpBlade(24,30)); g.translate(0,-BLADE.r,0);
+  mesh(hero,g,heroMat); const f=mesh(hero,g,filmMat); f.castShadow=f.receiveShadow=false; f.renderOrder=4;
+  // platform and fir-tree root, buried in the disc rim until it comes out
+  const B=(w,h,d,y)=>mesh(hero,new THREE.BoxGeometry(w,h,d).translate(0,y-BLADE.r,0),mat('blade','nickel'));
+  B(.2,.014,.092,.634); B(.17,.03,.04,.612); B(.17,.013,.062,.6); B(.17,.022,.03,.584); B(.17,.012,.046,.573); B(.17,.02,.02,.558);
+}
+const lead=new THREE.Line(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(6),3)),
+  new THREE.LineBasicMaterial({color:'#f4f1e8',transparent:true,opacity:0})); lead.frustumCulled=false; eng.add(lead);
+
+{ // low-pressure turbine: four widening stages, cooler towards the back
+  const {g,rot}=N('lpt'), hub=x=>mix(.655,.675,(x-5.02)/1.2), tip=x=>mix(.985,1.2,(x-5.1)/1.1);
+  spin(rot,[[5.17,.56],[5.17,.655],[6.23,.672],[6.23,.57],[5.75,.5],[5.72,.17],[5.62,.17],[5.62,.5]],mat('lpt','steel'),{closed:true});
+  for(let i=0;i<4;i++){ const xs=5.1+i*.3, xr=xs+.145;
+    own.lpt['s'+i]=tag(BASE.nickel(),'lpt','s'+i); const m=heatMat('lpt','s'+i,[.3,.15,.07,.03][i]);
+    ringOf(g,geo(blade({r0:hub(xs)+.02,r1:tip(xs),c0:.13,c1:.14,in0:-20,out0:56,t0:.14,rows:3,n:8})),m,40+i*3,xs);
+    shell(g,[xs-.05,xs+.05],[tip(xs)+.012,tip(xs)+.02],[tip(xs)-.008,tip(xs)],mat('lpt','dark'));
+    ringOf(rot,geo(blade({r0:hub(xr)-.012,r1:tip(xr),c0:.14,c1:.13,in0:32,in1:14,out0:-48,out1:-56,t0:.15,t1:.1,rows:4,n:8})),m,46+i*3,xr);
+    shell(rot,[xr-.04,xr+.04],[tip(xr)+.012,tip(xr)+.018],[tip(xr)-.004,tip(xr)+.002],mat('lpt','steel')); }
+  bolts(rot,'lpt',6.235,.62,28);
+}
+{ // turbine case, rear frame, hot nozzle
+  const {g}=N('nozzle'), T=mat('nozzle','titan'), S=mat('nozzle','steel');
+  shell(g,NOZ_X,NOZ_O,NOZ_I,T,{seg:112});
+  for(const x of [5.04,5.62,6.25]){ const R=table(NOZ_X,NOZ_O,x); shell(g,[x-.02,x+.02],[R+.035,R+.035],[R-.01,R-.01],S,{seg:112}); }
+  bolts(g,'nozzle',5.065,1.36,56);
+  ringOf(g,geo(blade({r0:.59,r1:1.22,c0:.2,c1:.2,in0:8,out0:0,t0:.16,rows:2,n:10})),S,12,6.43);
+  shell(g,[6.32,6.54],[.6,.6],[.55,.55],S);
+}
+{ // exhaust cone
+  const {g}=N('plug'), pts=[]; for(let i=0;i<=16;i++){ const t=i/16; pts.push([6.56+1.24*t,.58*(1-t*t*.55-t*.45)+.0001]); }
+  spin(g,[[6.56,.0001],...pts],heatMat('plug','nickel',.03)); bolts(g,'plug',6.6,.565,24);
+}
+const tubes=SHAFTS.map(s=>s.radii.map((r,i)=>{ const g=new THREE.Group(), m=mat(s.id,s.id==='n1'?'steel':'bronze'), L=s.len/2;
+  shell(g,[-L,-L+.06,L-.06,L],[r+.006,r,r,r+.006],[r-.014,r-.014,r-.014,r-.014],m,{seg:40});
+  const rib=new THREE.BoxGeometry(s.len*.985,.012,.016); ringOf(g,rib,mat(s.id,'dark'),6,0,{radial:r+.003}); eng.add(g); return g; }));
+
+/* ---------- air: ribbons that ride the live positions of the parts ---------- */
+const airs=[];
+function makeAir(list,count,width,alpha,cold){
+  const pad=a=>Array.from({length:KN},(_,i)=>a[Math.min(i,a.length-1)]), T=airKnots(list), SEG=14;
+  const g=new THREE.InstancedBufferGeometry(), v=[],ix=[]; for(let i=0;i<=SEG;i++){ v.push(i/SEG,-1,0,i/SEG,1,0); if(i<SEG){const a=i*2; ix.push(a,a+2,a+1,a+1,a+2,a+3);} }
+  g.setAttribute('position',new THREE.Float32BufferAttribute(v,3)); g.setIndex(ix); g.instanceCount=count;
+  const s=new Float32Array(count*4); for(let i=0;i<count;i++) s.set([Math.random()*TAU,Math.random(),(i+Math.random())/count,.7+Math.random()*.6],i*4);
+  g.setAttribute('aS',new THREE.InstancedBufferAttribute(s,4));
+  const u={uX:{value:new Array(KN).fill(0)},uTau:{value:pad(T).map((t,i)=>i<list.length?t:2+i)},uA:{value:pad(list.map(k=>k[2]))},uB:{value:pad(list.map(k=>k[3]))},
+    uH:{value:pad(list.map(k=>k[4]))},uW:{value:pad(list.map(k=>k[5]*D2R))},uFlow:{value:0},uBurn:{value:1},uAlpha:{value:alpha},uWidth:{value:width},uNear:{value:1}};
+  const m=new THREE.ShaderMaterial({uniforms:u,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
+    vertexShader:`attribute vec4 aS;uniform float uX[${KN}],uTau[${KN}],uA[${KN}],uB[${KN}],uH[${KN}],uW[${KN}];uniform float uFlow,uWidth,uNear;varying float vA,vS,vH;
+    float gH;vec3 path(float t){vec3 o=vec3(0.);gH=0.;for(int i=0;i<${KN-1};i++){if(t>=uTau[i]&&t<=uTau[i+1]){float k=(t-uTau[i])/(uTau[i+1]-uTau[i]);
+      float a=mix(uA[i],uA[i+1],k),b=mix(uB[i],uB[i+1],k),r=sqrt(mix(a*a,b*b,aS.y)),f=aS.x+mix(uW[i],uW[i+1],k);gH=mix(uH[i],uH[i+1],k);
+      o=vec3(mix(uX[i],uX[i+1],k),r*cos(f),r*sin(f));break;}}return o;}
+    void main(){float L=.055*aS.w,q=fract(aS.z+uFlow*(.85+.3*aS.y));float t=q*(1.+L)-position.x*L;
+      float ok=step(0.,t)*step(t,.994);t=clamp(t,0.,.994);vec3 p=path(t);float h=gH;vec3 p2=path(t+.004);
+      vec4 a=modelViewMatrix*vec4(p,1.),b=modelViewMatrix*vec4(p2,1.);vec3 dir=normalize(b.xyz-a.xyz+vec3(1e-5)),side=normalize(cross(dir,-a.xyz));
+      float taper=sin(3.14159*clamp(position.x*.92+.04,0.,1.));a.xyz+=side*position.y*uWidth*(.35+.65*taper);
+      vec3 rn=normalize(mat3(modelViewMatrix)*vec3(0.,p.yz+1e-4));float facing=dot(rn,normalize(-a.xyz));
+      vA=ok*taper*smoothstep(0.,.05,t)*(1.-smoothstep(.86,.99,t))*mix(1.,uNear,smoothstep(.1,.6,facing));vS=position.y;vH=h;gl_Position=projectionMatrix*a;}`,
+    fragmentShader:`uniform float uAlpha,uBurn;varying float vA,vS,vH;void main(){float h=vH>.4?mix(.3,vH,uBurn):vH;
+      vec3 c=mix(vec3(.62,.9,1.),vec3(1.,.9,.72),smoothstep(.08,.4,h));c=mix(c,vec3(1.,.5,.13),smoothstep(.42,.75,h));
+      float a=vA*(1.-vS*vS)*uAlpha;gl_FragColor=vec4(c*(1.+h*.7)*a,a);}`});
+  const o=new THREE.Mesh(g,m); o.frustumCulled=false; o.renderOrder=5; eng.add(o); airs.push({list,u,alpha,cold});
+}
+makeAir(CORE_AIR,620,.0105,.62,false);
+makeAir(COLD_AIR,760,.012,.42,true);
+
+/* ---------- pointing: simple stand-in shapes, one per part ---------- */
+const pickMat=new THREE.MeshBasicMaterial({side:THREE.DoubleSide}), picks=[];
+const pick=(parent,id,g)=>{ const m=new THREE.Mesh(g,pickMat); m.visible=false; m.userData.id=id; parent.add(m); picks.push(m); };
+{
+  const S=(xs,o,i,opt)=>geo(revolve(shellPts(xs,o,i),{closed:true,seg:32,...opt}));
+  const solid=(x0,x1,r)=>S([x0,x1],[r,r],[.01,.01]);
+  pick(N('lip').g,'lip',S([-1.9,-1.55,-.5],[2.18,2.36,2.42],[2.16,1.99,2.06]));
+  pick(N('spinner').g,'spinner',S([-1,-.6,-.3],[.03,.42,.62],[.01,.01,.01])); pick(N('fan').g,'fan',solid(-.28,.3,1.98));
+  pick(N('case').g,'case',S([-.5,1.42],[2.17,2.17],[2.045,2.045])); pick(N('case').g,'case',S([.95,1.25],[2.05,2.05],[1.13,1.13]));
+  pick(N('case').g,'case',S([.5,1.42],[1.075,1.165],[1.07,.99]));
+  pick(N('booster').g,'booster',solid(.58,1.52,1.0)); pick(N('hpc').g,'hpc',S([1.68,3.3],[.9,.66],[.36,.36])); pick(N('comb').g,'comb',S([3.4,4.36],[.89,.9],[.56,.6]));
+  pick(N('hpt').g,'hpt',S([4.4,4.93],[.96,.96],[.32,.32])); pick(N('lpt').g,'lpt',S([5.02,6.24],[1.0,1.23],[.3,.3]));
+  pick(N('nozzle').g,'nozzle',S(NOZ_X,NOZ_O,NOZ_I)); pick(N('nozzle').g,'nozzle',S([6.34,6.5],[1.2,1.2],[.55,.55])); pick(N('plug').g,'plug',S([6.56,7.1,7.8],[.58,.37,.02],[.01,.01,.01]));
+  for(const h of [1,-1]){ const o={phi0:h>0?-90:90,phi1:h>0?90:270,seg:40}; pick(N('cowl',h).g,'cowl',S(COWL_X,COWL_O,COWL_I,o)); pick(N('cowl',h).g,'cowl',S(ICOWL_X,ICOWL_O,ICOWL_O.map(r=>r-.04),o)); pick(N('core',h).g,'core',S(CORE_X,CORE_O.map(r=>r+.05),CORE_O.map(r=>r-.12),o)); }
+  pick(hero,'blade',new THREE.BoxGeometry(.24,.42,.2));
+  tubes.forEach((t,k)=>t.forEach(g=>pick(g,SHAFTS[k].id,new THREE.CylinderGeometry(SHAFTS[k].radii.at(-1)+.03,SHAFTS[k].radii.at(-1)+.03,SHAFTS[k].len,12).rotateZ(Math.PI/2))));
+}
+const HI=new THREE.Color('#8fd6dc'), lift={}; for(const id in own){ lift[id]=0; for(const n in own[id]) own[id][n].userData.e=own[id][n].emissive.clone(); }
+
+/* ---------- state ---------- */
+const st={p:0,to:0,moving:false,az:0,el:0,zoom:1,panX:0,panY:0,hover:null,touched:false};
+const engine={fuel:true,starter:false,flame:1,core:1,fan:1,hot:1};
+let turn1=0,turn2=0,clock=0,note=null,portrait=false,size=[1,1],view=null;
+const go=$('go'),scrub=$('scrub'),fuel=$('fuel'),capB=$('cap').children[0],capS=$('cap').children[1];
+const say=(a,b)=>{ if(capB.textContent!==a||capS.textContent!==b){ capB.textContent=a; capS.textContent=b; } };
+const toggle=()=>{ st.touched=true; st.to=(st.moving?st.to:st.p)>.5?0:1; st.moving=true; };
+const setFuel=on=>{ st.touched=true; engine.fuel=on; note={t:clock,text:on?(engine.core<.24?['Starting','A starter motor turns the core first. Once enough air is moving, the fuel lights.']:['Relit','The core was still turning fast enough to feed the flame.']):['Fuel cut','The flame goes at once, the core slows next, and the heavy fan coasts longest.']}; fuel.textContent=on?'Cut fuel':'Light it'; fuel.classList.toggle('off',!on); };
+go.onclick=toggle; fuel.onclick=()=>setFuel(!engine.fuel);
+scrub.oninput=()=>{ st.touched=true; st.moving=false; st.p=+scrub.value; };
+addEventListener('keydown',e=>{ if(e.target.closest?.('button,input')||e.ctrlKey||e.metaKey) return; if(e.key===' '){ e.preventDefault(); toggle(); } else if(e.key==='f') setFuel(!engine.fuel);
+  else if(e.key==='ArrowLeft') st.az+=.12; else if(e.key==='ArrowRight') st.az-=.12; });
+
+const ray=new THREE.Raycaster(), ptr=new THREE.Vector2(), down=new Map(); let moved=0,pinch=0;
+const aim=e=>{ ptr.set(e.clientX/size[0]*2-1,1-e.clientY/size[1]*2); ray.setFromCamera(ptr,camera); const h=ray.intersectObjects(picks,false)[0]; return h?h.object.userData.id:null; };
+const zoomAt=(f,x,y)=>{ const z=clamp(st.zoom*f,.16,1.5); if(view){ st.panX+=x*view.kx*view.D*(st.zoom-z); st.panY+=y*view.ky*view.D*(st.zoom-z); } st.zoom=z; if(z>=1) st.panX=st.panY=0; };
+canvas.addEventListener('pointerdown',e=>{ canvas.setPointerCapture(e.pointerId); down.set(e.pointerId,[e.clientX,e.clientY]); if(down.size===1) moved=0; pinch=0; canvas.classList.add('drag'); });
+canvas.addEventListener('pointermove',e=>{
+  const l=down.get(e.pointerId); if(!l){ if(e.pointerType==='mouse'){ st.hover=aim(e); canvas.classList.toggle('hit',!!st.hover); } return; }
+  const dx=e.clientX-l[0], dy=e.clientY-l[1]; down.set(e.pointerId,[e.clientX,e.clientY]); moved+=Math.hypot(dx,dy);
+  if(down.size===1){ if(moved>5){ st.az-=dx*.006; st.el+=dy*.005; } }
+  else { const [a,b]=[...down.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]); if(pinch) zoomAt(pinch/d,(a[0]+b[0])/size[0]-1,1-(a[1]+b[1])/size[1]); pinch=d; moved+=9; }
+});
+const up=e=>{ if(!down.delete(e.pointerId)) return; pinch=0; if(down.size) return; canvas.classList.remove('drag');
+  if(e.type==='pointerup'&&moved<6){ const id=aim(e); if(e.pointerType!=='mouse') st.hover=id; if(id==='comb') setFuel(!engine.fuel); } };
+canvas.addEventListener('pointerup',up); canvas.addEventListener('pointercancel',up);
+canvas.addEventListener('pointerleave',()=>{ if(!down.size) st.hover=null; });
+canvas.addEventListener('wheel',e=>{ e.preventDefault(); zoomAt(Math.exp(clamp(e.deltaY,-120,120)*.0013),e.clientX/size[0]*2-1,1-e.clientY/size[1]*2); },{passive:false});
+
+/* ---------- picture ---------- */
+const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,samples:4});
+const composer=new EffectComposer(renderer,target);
+composer.addPass(new RenderPass(scene,camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(1,1),.28,.55,1.1));
+composer.addPass(new OutputPass());
+function resize(){ const w=innerWidth,h=innerHeight; size=[w,h]; portrait=w/h<.8;
+  renderer.setPixelRatio(dpr); renderer.setSize(w,h,false); composer.setPixelRatio(dpr); composer.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix();
+  rig.rotation.z=portrait?-Math.PI/2:0; }       // on a phone the engine stands on its tail, so it still fills the screen
+addEventListener('resize',resize); resize();
+
+function pose(p){
+  for(const n of nodes){ const o=offsetAt(n.q,p); n.g.position.set(o[0],o[1],o[2]); }
+  SHAFTS.forEach((s,k)=>sleeves(s,p).forEach((x,i)=>{ tubes[k][i].position.x=x; tubes[k][i].rotation.x=k?turn2:turn1; }));
+  for(const id of ['spinner','fan','booster','lpt']) N(id).rot.rotation.x=turn1;
+  for(const id of ['hpc','hpt']) N(id).rot.rotation.x=turn2;
+  // the loose blade: at k=0 it is exactly its slot in the turning disc, so it always goes home
+  const k=ease((p-BLADE.a)/(BLADE.b-BLADE.a)), hx=HPT_X+N('hpt').g.position.x, a=Math.atan2(Math.sin(turn2),Math.cos(turn2));
+  hv.set(hx+BLADE.at[0]*k, mix(BLADE.r*Math.cos(turn2),BLADE.at[1],k), mix(BLADE.r*Math.sin(turn2),BLADE.at[2],k));
+  hq.setFromEuler(he.set(a,0,0)).slerp(hq2.setFromEuler(he.set(0,-.35+Math.sin(clock*.5)*.45,0)),k);
+  hero.matrix.compose(hv,hq,hs.setScalar(mix(1,BLADE.scale,k))); hero.matrixWorldNeedsUpdate=true;
+  filmMat.uniforms.uK.value=k; lead.material.opacity=k*.6; lead.visible=k>.02;
+  const L=lead.geometry.attributes.position; L.setXYZ(0,hx,.97,0); L.setXYZ(1,hv.x-.3*k,hv.y-1.3*k,hv.z); L.needsUpdate=true;
+  for(const f of airs) f.list.forEach((q,i)=>f.u.uX.value[i]=q[1]+N(q[0]).g.position.x);
+  for(const f of airs) for(let i=f.list.length;i<KN;i++) f.u.uX.value[i]=f.u.uX.value[f.list.length-1];
+}
+const hv=new THREE.Vector3(),hq=new THREE.Quaternion(),hq2=new THREE.Quaternion(),he=new THREE.Euler(),hs=new THREE.Vector3();
+
+function look(p){
+  const k=ease(p), az=mix(47,20,k)*D2R+st.az; st.el=clamp(st.el,-1.2,1.1); const el=clamp(mix(11,15,k)*D2R+st.el,-1.35,1.35);
+  let d=[-Math.sin(az)*Math.cos(el),Math.sin(el),Math.cos(az)*Math.cos(el)], pts=outline(p);
+  if(portrait){ // same view of the engine, turned with it
+    const pel=clamp(mix(40,23,k)*D2R+st.el,-1.35,1.35), paz=mix(20,18,k)*D2R+st.az; d=[Math.sin(paz)*Math.cos(pel),Math.sin(pel),Math.cos(paz)*Math.cos(pel)];
+    pts=pts.map(q=>[q[1],-q[0],q[2]]); }
+  const ui=$('ui').offsetHeight+12, m=portrait?.05:.045;
+  const f=view=frame(pts,d,[0,1,0],camera.fov*D2R,camera.aspect,{l:m,r:m,t:.06,b:clamp(ui/size[1]*2,0,.8)});
+  const D=f.D*st.zoom, a=f.ta+st.panX, b=f.tb+st.panY, at=i=>f.R[i]*a+f.U[i]*b+d[i]*D;
+  camera.position.set(at(0),at(1),at(2));
+  camera.up.set(0,1,0); camera.lookAt(camera.position.x-d[0],camera.position.y-d[1],camera.position.z-d[2]);
+  const w=clamp((d[2]-.25)/.35); wallMat.opacity=w; shadeMat.opacity=.3*w; wall.visible=shade.visible=w>0;
+}
+
+/* ---------- run ---------- */
+let last=performance.now(), slow=0, count=0, wait=calm?1e9:2.8;
+const fixed=/[#&]p=([\d.]+)/.exec(location.hash); if(fixed){ st.p=clamp(+fixed[1]); wait=1e9; }   // #p=0.6 holds one opening, for checking a frame
+function tick(now){
+  requestAnimationFrame(tick);
+  const raw=(now-last)/1000, dt=Math.min(.05,Math.max(0,raw)); last=now; clock+=dt;
+  if(!st.touched&&clock>wait){ st.touched=true; st.to=1; st.moving=true; }
+  if(st.moving){ const s=dt/(st.to?10.5:7.5); st.p=st.to>st.p?Math.min(st.to,st.p+s):Math.max(st.to,st.p-s); if(st.p===st.to) st.moving=false; }
+  if(document.activeElement!==scrub||st.moving) scrub.value=st.p; scrub.style.setProperty('--p',st.p*100+'%');
+  const will=(st.moving?st.to:st.p)>.5; const label=will?'Close':'Open'; if(go.textContent!==label) go.textContent=label;
+
+  stepEngine(engine,dt); const sp=calm?.35:1;
+  turn1+=engine.fan*1.75*sp*dt; turn2+=engine.core*2.9*sp*dt;             // slowed right down, or the blades would be a blur
+  pose(st.p); look(st.p);
+
+  flameMat.uniforms.uT.value=clock*sp; flameMat.uniforms.uK.value=engine.flame; filmMat.uniforms.uT.value=clock*(.2+.8*engine.core)*sp;
+  fire.intensity=engine.flame*(4.5+Math.sin(clock*23)*.3+Math.sin(clock*37)*.2);
+  const opened=ease(st.p*1.4);
+  for(const f of airs){ const n=f.cold?engine.fan:engine.core; f.u.uFlow.value+=dt*sp*n*.16; f.u.uBurn.value=engine.flame;
+    f.u.uAlpha.value=f.alpha*clamp(n*2.2)*(f.cold?mix(1,.75,opened):1); f.u.uNear.value=f.cold?mix(.7,.08,opened):1; }
+
+  for(const id in own){ const want=st.hover===id?1:0; lift[id]+=(want-lift[id])*(1-Math.exp(-dt*12)); const h=lift[id];
+    for(const n in own[id]){ const m=own[id][n]; if(m.userData.k) m.emissiveIntensity=m.userData.k*(engine.hot*1.6+h*.9); else m.emissive.copy(m.userData.e).lerp(HI,h*.42); } }
+
+  if(st.hover) say(...INFO[st.hover]); else if(note&&clock-note.t<7) say(...note.text);
+  else { let s=STAGES[0]; for(const q of STAGES) if(st.p>=q[0]) s=q; say(s[1],s[2]); }
+
+  composer.render();
+  if(++count>30&&raw<.2){ slow=slow*.95+raw*.05; if(slow>.034&&dpr>1){ dpr=Math.max(1,dpr*.75); slow=.016; count=-60; resize(); } }
+}
+// For checking: jet.set(0..1), jet.fuel(true|false), jet.drift() = how far any part is from where it started (0 when closed)
+const home=PARTS.map(()=>[0,0,0]);
+window.jet={ set(p){ st.touched=true; st.moving=false; st.p=clamp(p); }, fuel:setFuel, state:engine,
+  drift(){ return Math.max(...nodes.map((n,i)=>Math.hypot(n.g.position.x-home[i][0],n.g.position.y-home[i][1],n.g.position.z-home[i][2]))); } };
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

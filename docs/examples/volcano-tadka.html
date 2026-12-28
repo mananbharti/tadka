@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Island volcano: a live eruption</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2b2d55; overflow: hidden; }
+  body { color: #efe6df; font: 400 14px/1.4 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #hud { position: fixed; left: max(24px, env(safe-area-inset-left)); right: 24px; bottom: max(20px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 34px; pointer-events: none; text-shadow: 0 1px 6px #0a0d1ecc; }
+  #gas { width: min(300px, 100%); pointer-events: auto; }
+  #gas label { display: flex; justify-content: space-between; font-weight: 600; }
+  output, dd { font-variant-numeric: tabular-nums; }
+  input[type=range] { appearance: none; -webkit-appearance: none; width: 100%; height: 28px; margin: 0; background: none; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #ff6a24, #ffb27a 45%, #b9b2b4); }
+  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #ff6a24, #ffb27a 45%, #b9b2b4); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff4ea; border: 0; box-shadow: 0 1px 5px #0009; }
+  input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff4ea; border: 0; box-shadow: 0 1px 5px #0009; }
+  input[type=range]:focus-visible { outline: 2px solid #ffd2ab; outline-offset: 2px; border-radius: 6px; }
+  .ends { display: flex; justify-content: space-between; font-size: 12px; color: #d9cfd0; }
+  dl { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
+  dt { font-size: 12px; color: #d9cfd0; } dd { margin: 0; font-size: 16px; font-weight: 600; }
+  #bar { position: relative; width: 150px; height: 6px; margin: 9px 0 4px; border-radius: 3px; background: #0a0d1e88; }
+  #fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: #ff7a35; }
+  #plug { position: absolute; top: -5px; width: 2px; height: 16px; background: #fff4ea; }
+  #fail { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; text-align: center; font-size: 16px; }
+  @media (max-width: 640px) { #hud { left: 16px; right: 16px; gap: 10px 20px; } dl { gap: 8px 18px; } dd { font-size: 14px; } }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.180.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.180.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="hud">
+  <div id="gas">
+    <label for="g"><span>Gas in the magma</span><output id="gv" for="g">3.0 %</output></label>
+    <input id="g" type="range" min="0" max="6" step="0.1" value="3">
+    <div class="ends"><span>quiet lava</span><span>towering ash</span></div>
+  </div>
+  <dl>
+    <div><dt id="state">Pressure under the plug</dt><dd><div id="bar"><div id="fill"></div><div id="plug"></div></div></dd></div>
+    <div><dt>Ash reaches</dt><dd id="top">–</dd></div>
+    <div><dt>Lava out</dt><dd id="out">–</dd></div>
+    <div><dt>New land</dt><dd id="land">–</dd></div>
+  </dl>
+</div>
+<div id="fail" role="alert">This scene needs WebGL 2 and a connection to load three.js. Try a current desktop browser.</div>
+<script>addEventListener('error', e => { if (!window.running) document.getElementById('fail').style.display = 'grid'; }, true);</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---------------------------------------------------------------- numbers
+const N = 256, HALF = 128;                 // lava grid: 256 x 256 cells, 1 unit each (1 unit = 25 m)
+const METRES = 25;
+const RIM_R = 10.5;
+const BREACH = 1.95, BREACH2 = 1.22;       // two low points in the rim (radians, +z faces the viewer)
+const T_SOLID = 0.36;                      // lava colder than this is rock
+const MAXP = 2800, MAXB = 900;
+const GX = 36, GY = 26, GZ = 32, GC = 10, OX = -160, OY = -10, OZ = -170;
+
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const mix = (a, b, t) => a + (b - a) * t;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+let seed = 20261;
+const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.0;
+
+function hash2(ix, iy) { let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; }
+function noise2(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  return mix(mix(hash2(ix, iy), hash2(ix + 1, iy), fx), mix(hash2(ix, iy + 1), hash2(ix + 1, iy + 1), fx), fy);
+}
+const fbm2 = (x, y) => noise2(x, y) * .5 + noise2(x * 2.03 + 7, y * 2.03) * .25 + noise2(x * 4.1, y * 4.1 + 3) * .125 + noise2(x * 8.2, y * 8.2) * .0625;
+
+// ---------------------------------------------------------------- the mountain
+const RIM_H = 60;
+function landHeight(x, z) {
+  const r = Math.hypot(x, z) + 1e-5, c = x / r, s = z / r;
+  const R = 106 + 22 * (noise2(c * 1.7 + 5, s * 1.7 + 9) - .4) + 7 * (noise2(c * 6 + 1, s * 6) - .5);
+  const u = 1 - r / R;
+  let h = u > 0 ? 72 * Math.pow(u, 1.55) + u * 1.5 : u * R * .28;
+  const k = sstep(11, 42, r) * sstep(R * 1.02, R * .55, r);
+  const w = r * .012;
+  const g1 = Math.abs(2 * noise2(c * 5 + w + 3, s * 5 - w + 8) - 1);
+  const g2 = Math.abs(2 * noise2(c * 12 - w * 2, s * 12 + w * 2 + 4) - 1);
+  h += k * ((g1 - .42) * 12 + (g2 - .45) * 7);
+  h += (fbm2(x * .09, z * .09) - .47) * 5 * sstep(8, 40, r) * sstep(-.1, .12, u);
+  // an old side cone, left over from some earlier century
+  const sx = x - 47, sz = z - 30, sr = Math.hypot(sx, sz);
+  h += 9 * Math.exp(-sr * sr / 120) - 5 * Math.exp(-sr * sr / 12);
+  if (r < 34) {
+    h = Math.min(h, RIM_H - 9 + 9 * Math.pow(r / RIM_R, 3) + (noise2(x * .5, z * .5) - .5));
+    h += (noise2(c * 4, s * 4 + 2) - .5) * 4 * sstep(7, 10, r) * sstep(20, 11, r);
+    for (const [ang, low] of [[BREACH, 4.6], [BREACH2, 3.9]]) {
+      const ax = Math.cos(ang), az = Math.sin(ang), along = x * ax + z * az, cross = x * az - z * ax;
+      if (along > 3) h = Math.min(h, RIM_H - low - Math.max(along - 8, 0) * .84 + cross * cross * .5);
+    }
+  }
+  return h;
+}
+
+const rock = new Float32Array(N * N), lava = new Float32Array(N * N), temp = new Float32Array(N * N);
+const skin = new Float32Array(N * N);      // +1 snow ... 0 bare ... -1 brand new rock
+const base = new Float32Array(N * N);
+const dL = new Float32Array(N * N), dQ = new Float32Array(N * N);
+for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  const x = i - HALF + .5, z = j - HALF + .5, o = j * N + i, h = landHeight(x, z);
+  rock[o] = base[o] = h;
+  skin[o] = sstep(38, 53, h + (fbm2(x * .12 + 40, z * .12) - .47) * 26);
+}
+const cellAt = (x, z) => { const i = Math.floor(x + HALF), j = Math.floor(z + HALF); return i < 1 || j < 1 || i > N - 2 || j > N - 2 ? -1 : j * N + i; };
+function groundAt(x, z) {
+  const fx = clamp(x + HALF - .5, 0, N - 1.001), fz = clamp(z + HALF - .5, 0, N - 1.001), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, o = j * N + i;
+  const g = q => rock[q] + lava[q];
+  return mix(mix(g(o), g(o + 1), u), mix(g(o + N), g(o + N + 1), u), v);
+}
+
+// ---------------------------------------------------------------- state
+const S = {
+  time: 0, gas: 3, conduitGas: 3,          // weight % water dissolved in the magma
+  P: 11.6, plug: 12, sealed: 6, open: false, flux: 0, ash: 0, erupted: 0,
+  newLand: 0, columnTop: 0, charge: 0, jump: 1, bolt: null, openings: 0, right: [1, 0],
+};
+const PF = 'x y z vx vy vz M a w r rot spin drift age tile kind T al sv vv kv rho'.split(' ');
+const P = { n: 0 }; for (const k of PF) P[k] = new Float32Array(MAXP);
+const B = { n: 0 }; for (const k of 'x y z vx vy vz s T'.split(' ')) B[k] = new Float32Array(MAXB);
+function drop(set, i) { const l = --set.n; if (i !== l) for (const k in set) if (k !== 'n') set[k][i] = set[k][l]; }
+
+const homes = [];
+for (let t = 0; t < 4000 && homes.length < 64; t++) {
+  const a = .5 + gauss() * .2, r = 84 + rnd() * 36, x = Math.cos(a) * r, z = Math.sin(a) * r, h = groundAt(x, z);
+  if (h > .7 && h < 5.5) homes.push({ x, z, y: h + .35, on: 1, b: .5 + rnd() });
+}
+
+// ---------------------------------------------------------------- lava: runs downhill, cools, becomes the hill
+const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, .7071], [-1, 1, .7071], [1, -1, .7071], [-1, -1, .7071]];
+const NO = NB.map(n => n[1] * N + n[0]), NW = NB.map(n => n[2]), f8 = new Float32Array(8);
+let quench = [];
+function stepLava(dt) {
+  dL.fill(0); dQ.fill(0); quench.length = 0;
+  for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+    const o = j * N + i, h = lava[o];
+    if (h < 1e-4) { if (temp[o] > 0) temp[o] = Math.max(0, temp[o] - dt * (.012 + .05 * temp[o])); continue; }
+    const T = temp[o], s = rock[o] + h;
+    // Bingham flow: it moves only where weight x slope beats a yield strength that climbs as it cools
+    const cold = 1 - T, tau = .05 + 1.1 * cold * cold, mob = 13 * T * T;
+    let sum = 0, top = 0;
+    for (let k = 0; k < 8; k++) {
+      const q = o + NO[k], d = s - rock[q] - lava[q], dr = d * NW[k] - tau / (h + .05);
+      if (dr > 0) { f8[k] = dr; sum += dr; if (d > top) top = d; } else f8[k] = 0;
+    }
+    if (sum > 0) {
+      const out = Math.min(mob * sum * h * dt * .45, .5 * h, .3 * top), m = out / sum;
+      for (let k = 0; k < 8; k++) if (f8[k] > 0) { const q = o + NO[k], v = f8[k] * m; dL[q] += v; dQ[q] += v * T; }
+      dL[o] -= out; dQ[o] -= out * T;
+    }
+  }
+  for (let o = 0; o < N * N; o++) {
+    if (dL[o] === 0 && lava[o] < 1e-4) continue;
+    const h0 = lava[o], h = h0 + dL[o];
+    if (h < 1e-4) { lava[o] = 0; continue; }
+    let T = clamp((h0 * temp[o] + dQ[o]) / h, 0, 1);
+    const wet = rock[o] < 0 ? 1 : 0;
+    T -= dt * (.02 * T * T / (h + .12) + wet * .5);
+    if (wet && dL[o] > 0 && steamCount < 120 && rnd() < dt * 3) quench.push(o);
+    if (skin[o] > 0) skin[o] = Math.max(0, skin[o] - dt * 4);
+    lava[o] = h; temp[o] = T;
+    if (T < T_SOLID) {                      // frozen: this cell of mountain is now taller
+      if (rock[o] < 0 && rock[o] + h >= 0) S.newLand++;
+      rock[o] += h; lava[o] = 0; temp[o] = Math.max(T, .2); skin[o] = -1;
+    }
+  }
+}
+function pour(x, z, vol, T) {
+  const o = cellAt(x, z); if (o < 0) return;
+  const h = lava[o] + vol; temp[o] = (lava[o] * temp[o] + vol * T) / h; lava[o] = h;
+}
+
+// ---------------------------------------------------------------- the vent: pressure against a plug
+function stepVent(dt) {
+  S.conduitGas += (S.gas - S.conduitGas) * Math.min(1, dt * .8);
+  const g = S.conduitGas, bang = sstep(.5, 5.6, g), shut = mix(1.2, 3.9, sstep(.4, 2.2, g));
+  if (!S.open) {
+    S.sealed += dt; S.flux = 0; S.ash = 0;
+    S.P += dt * (.28 + .15 * g);            // gas keeps coming out of the magma with nowhere to go
+    S.plug = 4 + 10 * (1 - Math.exp(-S.sealed / 5));
+    if (S.P > S.plug) {
+      S.open = true; S.openings++; S.sealed = 0;
+      // the plug is thrown out: dig the crater by as much as the pressure allows
+      const dig = S.P * .075 * (.3 + bang);
+      for (let j = -12; j < 12; j++) for (let i = -12; i < 12; i++) {
+        const r = Math.hypot(i + .5, j + .5), o = (j + HALF) * N + i + HALF; if (r > 8) continue;
+        const floor = base[o] - dig * (1 - r * r / 64);
+        if (rock[o] > floor) { rock[o] = Math.max(floor, rock[o] - S.P * .7); }
+        lava[o] *= .5;
+      }
+      const boom = S.P * bang;
+      for (let k = 0; k < boom * 11; k++) puff(3 + 2.5 * rnd(), S.P * 3.4, g, 1);
+      for (let k = 0; k < boom * 26 + 20; k++) bomb(S.P * 1.25, g);
+    }
+    return;
+  }
+  const Q = S.P * .05; S.flux = Q;
+  S.P += dt * (.12 - Q); S.plug = 0;
+  // melt that is not torn to ash comes out as lava
+  const vol = Q * (1.08 - bang) * 175 * dt; S.erupted += vol;
+  for (let k = 0; k < 14; k++) { const a = rnd() * 6.283, r = 3.4 * Math.sqrt(rnd()); pour(Math.cos(a) * r, Math.sin(a) * r, vol / 14, 1); }
+  for (let j = -9; j < 9; j++) for (let i = -9; i < 9; i++) if (i * i + j * j < 72) { const o = (j + HALF) * N + i + HALF; if (lava[o] > 0) temp[o] += (1 - temp[o]) * dt * .5; }
+  S.ash = Q * bang;
+  if (S.ash > .004) {
+    ashDebt += dt * K.rate * (26 + 85 * Math.sqrt(S.ash));
+    const m = S.ash / (26 + 85 * Math.sqrt(S.ash)) * 420;
+    while (ashDebt > 1) { ashDebt--; puff(m * (.6 + .8 * rnd()), S.P, g, 0); }
+  }
+  bombDebt += dt * 260 * Q * sstep(.25, 2, g) * mix(1, .45, sstep(3.5, 6, g));
+  while (bombDebt > 1) { bombDebt--; bomb(S.P, g); }
+  if (S.P < shut) { S.open = false; S.sealed = 0; }
+}
+let steamCount = 0, ashDebt = 0, bombDebt = 0, steamDebt = 0;
+
+// ---------------------------------------------------------------- ash and steam: puffs of hot dusty gas
+function newPuff() { if (P.n >= MAXP) { let o = 0; for (let k = 0; k < 24; k++) { const c = rnd() * P.n | 0; if (P.age[c] > P.age[o]) o = c; } drop(P, o); } const i = P.n++; for (const k of PF) P[k][i] = 0; P.rot[i] = rnd() * 6.283; P.tile[i] = rnd() * 8 | 0; P.drift[i] = gauss() * .12; P.sv[i] = .5; P.vv[i] = 1; P.kv[i] = .6; return i; }
+function puff(M, press, g, burst) {
+  const i = newPuff(), a = rnd() * 6.283, q = Math.sqrt(rnd()), sp = K.v * Math.sqrt(press * (.35 + g * .32)) * (.75 + .4 * rnd()) * (1 - .35 * q);
+  const lean = q * (burst ? .3 : .2);
+  P.x[i] = Math.cos(a) * q * 4.5; P.z[i] = Math.sin(a) * q * 4.5; P.y[i] = groundAt(P.x[i], P.z[i]) + 1 + rnd() * sp * .05;
+  P.vx[i] = Math.cos(a) * sp * lean; P.vz[i] = Math.sin(a) * sp * lean; P.vy[i] = sp;
+  P.M[i] = M; P.a[i] = .1; P.w[i] = .02 + g * .011; P.T[i] = 4;
+}
+function steam(x, y, z, M, up) {
+  const i = newPuff(); P.x[i] = x; P.y[i] = y; P.z[i] = z; P.vx[i] = gauss() * 2; P.vz[i] = gauss() * 2; P.vy[i] = up;
+  P.M[i] = M; P.a[i] = 1.5; P.w[i] = .6; P.T[i] = 1.5; P.kind[i] = 1;
+}
+function bomb(press, g) {
+  if (B.n >= MAXB) return; const i = B.n++, a = rnd() * 6.283, sp = (7.2 * Math.sqrt(press * (.45 + g * .16))) * (.45 + .6 * rnd()), l = .1 + .34 * Math.sqrt(rnd());
+  B.x[i] = Math.cos(a) * 2 * rnd(); B.z[i] = Math.sin(a) * 2 * rnd(); B.y[i] = groundAt(B.x[i], B.z[i]) + .5;
+  B.vx[i] = Math.cos(a) * sp * l; B.vz[i] = Math.sin(a) * sp * l; B.vy[i] = sp; B.s[i] = .12 + .34 * rnd() * rnd(); B.T[i] = 1;
+}
+const den = new Float32Array(GX * GY * GZ), mvx = new Float32Array(GX * GY * GZ), mvy = new Float32Array(GX * GY * GZ), mvz = new Float32Array(GX * GY * GZ);
+const GS = GX * GY;
+function splat() {
+  den.fill(0); mvx.fill(0); mvy.fill(0); mvz.fill(0);
+  for (let n = 0; n < P.n; n++) {
+    const fx = (P.x[n] - OX) / GC - .5, fy = (P.y[n] - OY) / GC - .5, fz = (P.z[n] - OZ) / GC - .5, i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);
+    if (i < 0 || j < 0 || k < 0 || i > GX - 2 || j > GY - 2 || k > GZ - 2) continue;
+    const u = fx - i, v = fy - j, w = fz - k, m = P.M[n] * P.al[n];
+    for (let c = 0; c < 8; c++) {
+      const q = (k + (c >> 2)) * GS + (j + (c >> 1 & 1)) * GX + i + (c & 1), e = m * (c & 1 ? u : 1 - u) * (c & 2 ? v : 1 - v) * (c & 4 ? w : 1 - w);
+      den[q] += e; mvx[q] += e * P.vx[n]; mvy[q] += e * P.vy[n]; mvz[q] += e * P.vz[n];
+    }
+  }
+}
+const hist = new Uint16Array(100);
+const den2 = new Float32Array(GX * GY * GZ);
+function smooth() { for (let q = GS + GX + 1; q < den.length - GS - GX - 1; q++) den2[q] = (den[q] * 2 + den[q - 1] + den[q + 1] + den[q - GX] + den[q + GX] + den[q - GS] + den[q + GS]) * .125; }
+const G = { d: 0, x: 0, y: 0, z: 0, gx: 0, gz: 0, gy: 0 };
+function look(x, y, z, vel) {
+  const fx = (x - OX) / GC - .5, fy = (y - OY) / GC - .5, fz = (z - OZ) / GC - .5, i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);
+  G.d = G.x = G.y = G.z = G.gx = G.gy = G.gz = 0;
+  if (i < 0 || j < 0 || k < 0 || i > GX - 2 || j > GY - 2 || k > GZ - 2) return 0;
+  const u = fx - i, v = fy - j, w = fz - k;
+  for (let c = 0; c < 8; c++) {
+    const q = (k + (c >> 2)) * GS + (j + (c >> 1 & 1)) * GX + i + (c & 1), a = c & 1 ? u : 1 - u, b = c & 2 ? v : 1 - v, e = c & 4 ? w : 1 - w, d = den[q], p = den2[q];
+    G.d += d * a * b * e;
+    if (vel) { G.x += mvx[q] * a * b * e; G.y += mvy[q] * a * b * e; G.z += mvz[q] * a * b * e; G.gx += (c & 1 ? p : -p) * b * e; G.gy += (c & 2 ? p : -p) * a * e; G.gz += (c & 4 ? p : -p) * a * b; }
+  }
+  if (vel && G.d > 1e-5) { G.x /= G.d; G.y /= G.d; G.z /= G.d; }
+  return G.d;
+}
+const SUN = [-.944, .17, .283];
+let lightTick = 0;
+function stepPuffs(dt) {
+  splat(); smooth(); hist.fill(0);
+  const t = S.time; let steams = 0, top = 0, hot = 0; lightTick++;
+  for (let n = P.n - 1; n >= 0; n--) {
+    P.age[n] += dt;
+    let x = P.x[n], y = P.y[n], z = P.z[n];
+    const a = P.a[n], Ts = P.kind[n] ? 1.9 : K.Ts, M = P.M[n], r = P.r[n] || 1.5;
+    look(x, y, z, true);
+    const wx = .4 + Math.max(0, y - 30) * .032, wz = -.6 - y * .006;
+    let ux = P.vx[n], uy = P.vy[n], uz = P.vz[n];
+    const rel = Math.hypot(ux - wx, uy, uz - wz);
+    // swallow air: fast, exposed puffs take in more; the middle of a dense column is sheltered
+    const da = dt * K.ent * (rel + 1.5) * r * r / (M * 2.2) / (1 + G.d * K.shel);
+    const na = a + Math.min(da, a * .5 + .1), keep = (1 + a) / (1 + na);
+    ux = wx + (ux - wx) * keep; uy *= keep; uz = wz + (uz - wz) * keep;
+    // weight against the air around it: ash makes it heavy, swallowed air that heats up makes it light
+    const Tm = (Ts + na) / (1 + na), rho = (1 + na) / ((na + 1.6 * P.w[n]) * Tm) * (1 + Math.max(0, y - 55) * K.strat);
+    uy += dt * K.g * clamp(1 / rho - 1, -1, .8); uy *= 1 - dt * K.damp * sstep(1.5, 5, na);
+    // neighbours drag each other along, and crowded air pushes outward
+    const s = Math.min(1, dt * K.co * Math.min(1, G.d * .06));
+    ux += (G.x - ux) * s; uy += (G.y - uy) * s; uz += (G.z - uz) * s;
+    const push = dt * K.push * sstep(.8, 5, na); ux -= clamp(G.gx, -14, 14) * push; uy -= clamp(G.gy, -14, 14) * push * .45; uz -= clamp(G.gz, -14, 14) * push;
+    const e = K.tu * (.6 + rel * .1), f = .11;
+    ux += dt * e * 2.2 * (Math.sin(y * f + t * .7 + z * .05) + Math.sin(z * f * 1.9 - t * 1.1 + y * .13));
+    uy += dt * e * 1.6 * (Math.sin(x * f * 1.3 + t * .9) + Math.sin(z * f * 1.6 + x * .07 - t));
+    uz += dt * e * 2.2 * (Math.sin(x * f * 1.7 - t * .8 + y * .09) + Math.sin(y * f * 1.4 + t * 1.2));
+    x += ux * dt; y += uy * dt; z += uz * dt;
+    // too heavy to float: it reaches the slope and runs down it
+    const gr = Math.max(0, groundAt(x, z)), lie = gr + r * .38;
+    if (y < lie && Math.hypot(x, z) > 7) {
+      const nx = (groundAt(x - 2, z) - groundAt(x + 2, z)) / 4, nz = (groundAt(x, z - 2) - groundAt(x, z + 2)) / 4;
+      if (rho > .98) { ux += nx * 30 * dt; uz += nz * 30 * dt; }
+      uy = Math.max(uy, (lie - y) * 2.5); y = Math.max(y, gr + r * .15);
+      const dr = Math.exp(-dt * .35); ux *= dr; uz *= dr;
+      const o = cellAt(x, z); if (o >= 0 && skin[o] > 0 && !P.kind[n]) skin[o] = Math.max(0, skin[o] - dt * .25);
+    }
+    P.x[n] = x; P.y[n] = y; P.z[n] = z; P.vx[n] = ux; P.vy[n] = uy; P.vz[n] = uz; P.a[n] = na; P.T[n] = Tm; P.rho[n] = rho;
+    P.r[n] = K.rm * Math.cbrt(M * (na + 1.6 * P.w[n] + .15) * Tm);
+    const life = P.kind[n] ? 9 : 44, fade = sstep(life, life * .55, P.age[n]);
+    P.al[n] = (1 - Math.exp(-M * (P.kind[n] ? 40 : K.tauA) / (P.r[n] * P.r[n]))) * fade * Math.min(1, P.age[n] * 5 + .2) * mix(1, .3 + .7 * Math.min(1, G.d * .2), sstep(3, 7, na));
+    // billows roll: the middle of the column climbs faster than its edge, as seen by the viewer
+    P.spin[n] += (-clamp((x * S.right[0] + z * S.right[1]) / 7, -1, 1) * clamp(uy, -12, 30) * .55 / P.r[n] * sstep(9, 2, P.age[n]) + P.drift[n] - P.spin[n]) * Math.min(1, dt * 4);
+    P.rot[n] += P.spin[n] * dt;
+    if (fade <= .01 || x > 215 || x < -200 || Math.abs(z) > 200) { drop(P, n); continue; }
+    if (P.kind[n]) steams++; else { hist[clamp(y + P.r[n] * .5, 0, 399) >> 2]++; if (P.age[n] < 6) hot++; }
+    // light reaching this puff: walk through the ash toward the sun, the sky and the crater
+    if ((n + lightTick) % 3 === 0) {
+      let q = 0; for (let k = 1; k < 6; k++) q += look(x + SUN[0] * k * 9, y + SUN[1] * k * 9, z + SUN[2] * k * 9);
+      P.sv[n] += (Math.exp(-q * .05) - P.sv[n]) * .3;
+      q = 0; for (let k = 1; k < 4; k++) q += look(x, y + k * 11, z);
+      P.kv[n] += (Math.exp(-q * .035) - P.kv[n]) * .3;
+      const L = Math.hypot(x, y - RIM_H, z), st = Math.min(9, L / 5); q = 0; for (let k = 1; k < 5; k++) q += look(x - x / L * k * st, y - (y - RIM_H) / L * k * st, z - z / L * k * st);
+      P.vv[n] += (Math.exp(-q * .011) - P.vv[n]) * .3;
+    }
+  }
+  let left = (P.n - steams) * .03; if (P.n - steams > 12) for (let k = 99; k > 0; k--) { left -= hist[k]; if (left < 0) { top = k * 4 + 2; break; } }
+  S.columnTop += (top - S.columnTop) * Math.min(1, dt * 2); steamCount = steams;
+  // ash grains rubbing together build charge; enough charge jumps
+  S.bolt = null; S.charge += dt * S.ash * hot * .02;
+  if (S.charge > S.jump && P.n > 60) {
+    for (let k = 0; k < 40; k++) {
+      const a = rnd() * P.n | 0, b = rnd() * P.n | 0; if (P.kind[a] || P.kind[b] || P.y[a] < 80 || P.y[b] < 74 || P.rho[a] > 1.3 || P.al[a] < .3) continue;
+      const d = Math.hypot(P.x[a] - P.x[b], P.y[a] - P.y[b], P.z[a] - P.z[b]);
+      if (d > 26 && d < 66) { S.bolt = { a: [P.x[a], P.y[a], P.z[a]], b: [P.x[b], P.y[b], P.z[b]], r: P.r[a] }; S.charge = 0; S.jump = 1 + rnd() * 4; break; }
+    }
+  }
+}
+function stepBombs(dt) {
+  for (let i = B.n - 1; i >= 0; i--) {
+    B.vy[i] -= 22 * dt; const d = 1 - .1 * dt; B.vx[i] *= d; B.vz[i] *= d;
+    B.x[i] += B.vx[i] * dt; B.y[i] += B.vy[i] * dt; B.z[i] += B.vz[i] * dt; B.T[i] -= dt * .045 / (B.s[i] + .2);
+    const g = groundAt(B.x[i], B.z[i]);
+    if (B.y[i] < g || B.y[i] < 0) {         // lands: a real blob of lava where it hit
+      if (g > 0 && B.s[i] > .16) pour(B.x[i], B.z[i], B.s[i] * .7, clamp(B.T[i], T_SOLID + .02, 1));
+      drop(B, i);
+    }
+  }
+}
+const K = { ent: .018, shel: .03, strat: .0013, push: .3, tu: .5, co: 2, Ts: 3.2, g: 24, v: 10.5, rm: 2.85, tauA: 115, rate: .52, damp: .35 };
+function step(dt) {
+  S.time += dt; stepVent(dt); stepLava(dt);
+  for (const o of quench) steam(o % N - HALF + .5, .6, (o / N | 0) - HALF + .5, .5 + rnd() * .5, 5);
+  // the crater steams while the rock in it is still hot
+  const co = HALF * N + HALF; steamDebt += dt * (S.open ? 0 : 5 * (temp[co] + .12)) * Math.min(1, S.conduitGas);
+  while (steamDebt > 1) { steamDebt--; const a = rnd() * 6.283, r = rnd() * 5; steam(Math.cos(a) * r, groundAt(Math.cos(a) * r, Math.sin(a) * r) + 1, Math.sin(a) * r, .35 + rnd() * .3, 4); }
+  stepPuffs(dt); stepBombs(dt);
+  for (const h of homes) if (h.on) { const o = cellAt(h.x, h.z); if (lava[o] > .04 || temp[o] > .3) h.on = 0; }
+}
+// A past the mountain really lived through: the same code, run before the first frame.
+function warmUp() {
+  S.P = 8; S.sealed = 60; S.gas = S.conduitGas = 1.2;
+  for (let k = 0; k < 1380; k++) step(1 / 30);
+  S.open = false; S.sealed = 0; S.P = 7.5;
+  for (let k = 0; k < 120; k++) step(1 / 30);
+  S.gas = S.conduitGas = 3; S.P = 11.35; S.sealed = 8; S.open = false; S.erupted = S.newLand = 0;
+}
+
+// Eight cauliflower billows, each a heap of small spheres seen from the front: rg = normal, b = height, a = cover
+const TILE = 128, ACOLS = 4, AROWS = 2;
+function buildAtlas() {
+  const W = TILE * ACOLS, H = TILE * AROWS, px = new Uint8Array(W * H * 4);
+  const hz = new Float32Array(TILE * TILE), nx = new Float32Array(TILE * TILE), ny = new Float32Array(TILE * TILE), cv = new Float32Array(TILE * TILE);
+  for (let t = 0; t < 8; t++) {
+    hz.fill(0); nx.fill(0); ny.fill(0); cv.fill(0);
+    const balls = [[0, 0, -.12, .62]];
+    for (let k = 0; k < 15; k++) { const a = rnd() * 6.283, d = .22 + .27 * rnd(), R = .2 + .15 * rnd(); balls.push([Math.cos(a) * d, Math.sin(a) * d, .1 + .3 * rnd() * (1 - d), R]); }
+    const big = balls.length;
+    for (let k = 0; k < 150; k++) {
+      const b = balls[rnd() * (k < 60 ? big : balls.length) | 0], a = rnd() * 6.283, c = rnd(), q = Math.sqrt(1 - c * c), R = b[3] * (.3 + .22 * rnd());
+      if (R < .035) continue;
+      const x = b[0] + Math.cos(a) * q * b[3] * .86, y = b[1] + Math.sin(a) * q * b[3] * .86;
+      if (Math.hypot(x, y) + R > .97) continue;
+      balls.push([x, y, b[2] + c * b[3] * .86, R]);
+    }
+    for (const [bx, by, bz, R] of balls) {
+      const x0 = Math.max(0, ((bx - R + 1) * .5 * TILE) | 0), x1 = Math.min(TILE - 1, ((bx + R + 1) * .5 * TILE) | 0), y0 = Math.max(0, ((by - R + 1) * .5 * TILE) | 0), y1 = Math.min(TILE - 1, ((by + R + 1) * .5 * TILE) | 0);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const u = ((x + .5) / TILE * 2 - 1 - bx) / R, v = ((y + .5) / TILE * 2 - 1 - by) / R, d = u * u + v * v; if (d >= 1) continue;
+        const o = y * TILE + x, z = bz + R * Math.sqrt(1 - d) + .6, c = sstep(1, .66, Math.sqrt(d));
+        if (c > cv[o]) cv[o] = c;
+        if (z > hz[o]) { hz[o] = z; nx[o] = u; ny[o] = v; }
+      }
+    }
+    const tx = (t % ACOLS) * TILE, ty = (t / ACOLS | 0) * TILE;
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      const o = y * TILE + x, p = ((ty + y) * W + tx + x) * 4, U = (x + .5) / TILE * 2 - 1, V = (y + .5) / TILE * 2 - 1;
+      let sx = 0, sy = 0, sz = 0, c = 0;     // soften the creases a little
+      for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) { const q = clamp(y + b, 0, TILE - 1) * TILE + clamp(x + a, 0, TILE - 1); sx += nx[q]; sy += ny[q]; sz += hz[q]; c++; }
+      px[p] = clamp((sx / c * .62 + U * .5) * .5 + .5, 0, 1) * 255; px[p + 1] = clamp((sy / c * .62 + V * .5) * .5 + .5, 0, 1) * 255;
+      px[p + 2] = clamp(sz / c / 1.65, 0, 1) * 255; px[p + 3] = cv[o] * 255;
+    }
+  }
+  return { px, W, H };
+}
+
+// ================================================================ drawing. Nothing below changes the eruption.
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+document.body.prepend(renderer.domElement);
+const camera = new THREE.PerspectiveCamera(45, 1, 2, 5000), mirror = new THREE.PerspectiveCamera(45, 1, 2, 5000);
+
+const atlas = buildAtlas();
+const puffTex = new THREE.DataTexture(atlas.px, atlas.W, atlas.H, THREE.RGBAFormat);
+puffTex.magFilter = THREE.LinearFilter; puffTex.minFilter = THREE.LinearMipmapLinearFilter; puffTex.generateMipmaps = true; puffTex.needsUpdate = true;
+const land = new Float32Array(N * N * 4), landTex = new THREE.DataTexture(land, N, N, THREE.RGBAFormat, THREE.FloatType);
+const glow = new Uint8Array(64 * 64), glowTex = new THREE.DataTexture(glow, 64, 64, THREE.RedFormat);
+glowTex.magFilter = glowTex.minFilter = THREE.LinearFilter;
+
+const half = o => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, ...o });
+const sceneRT = half({ samples: 4 }), smokeRT = half({ depthBuffer: false }), mirrorRT = half({});
+
+const U = {
+  uTime: { value: 0 }, uLand: { value: landTex }, uGlow: { value: glowTex }, uVent: { value: 0 },
+  uBolt: { value: new THREE.Vector4(0, 100, 0, 0) }, uSun: { value: new THREE.Vector3(...SUN).normalize() },
+  uMirror: { value: 0 }, uMirrorTex: { value: mirrorRT.texture }, uMirrorM: { value: new THREE.Matrix4() },
+  uPuff: { value: puffTex }, uScene: { value: sceneRT.texture }, uSmoke: { value: smokeRT.texture }, uRes: { value: new THREE.Vector2(1, 1) },
+};
+
+const COMMON = /* glsl */`
+uniform float uTime, uVent, uMirror; uniform vec3 uSun; uniform vec4 uBolt;
+uniform highp sampler2D uLand; uniform sampler2D uGlow;
+const vec3 SUNC = vec3(3.1, 1.62, 1.08), SKYA = vec3(.24, .29, .45), GRA = vec3(.10, .075, .07), VENTC = vec3(1., .36, .09), BOLTC = vec3(.75, .82, 1.25);
+float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0., a = .5; for (int i = 0; i < 5; i++) { s += a * vn(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.7; a *= .5; } return s; }
+// lava colour from temperature: black crust, dull red, orange, near white
+vec3 ramp(float T) { return vec3(pow(smoothstep(.12, .75, T), 1.3) * 3.2, pow(smoothstep(.36, 1.02, T), 1.7) * 1.7, pow(smoothstep(.7, 1.15, T), 2.) * .6); }
+float glowAt(vec2 p) { float g = texture(uGlow, (p + 128.) / 256.).r; vec2 e = smoothstep(vec2(128.), vec2(112.), abs(p)); return g * g * 4. * e.x * e.y; }
+vec3 skyBase(vec3 d) {
+  float h = max(d.y, 0.), az = .5 + .5 * dot(normalize(d.xz + 1e-5), vec2(-.957, .287));
+  vec3 c = mix(mix(vec3(.25, .155, .225), vec3(1.05, .46, .19), az * az), vec3(.078, .084, .19), smoothstep(0., .22, h));
+  return mix(c, vec3(.018, .032, .10), smoothstep(.16, .75, h));
+}`;
+
+const QUAD = new THREE.BufferGeometry(); QUAD.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+const never = m => { m.frustumCulled = false; return m; };
+const opaque = o => new THREE.ShaderMaterial({ uniforms: U, blending: THREE.NoBlending, side: THREE.DoubleSide, ...o });
+
+// Every opaque shader stores distance from the eye in alpha, so the ash can fade softly where it meets the ground.
+const sky = never(new THREE.Mesh(QUAD, opaque({
+  depthWrite: false, depthTest: false,
+  vertexShader: /* glsl */`varying vec3 vD; void main() { vec4 v = inverse(projectionMatrix) * vec4(position.xy, 1., 1.); vD = transpose(mat3(viewMatrix)) * (v.xyz / v.w); gl_Position = vec4(position.xy, 1., 1.); }`,
+  fragmentShader: COMMON + /* glsl */`varying vec3 vD;
+  void main() {
+    vec3 d = normalize(vD), c = skyBase(d); vec2 a = normalize(d.xz + 1e-5);
+    if (d.y > .0) {
+      vec2 q = d.xz / (d.y + .16);                       // high thin cloud that still catches the sun
+      float w = fbm(vec2(q.x * .5 + q.y * .35, q.y * 1.9 - q.x * .5) + uTime * .002);
+      w = smoothstep(.5, .82, w) * smoothstep(.03, .2, d.y) * smoothstep(.9, .35, d.y);
+      float az = .5 + .5 * dot(a, vec2(-.957, .287));
+      c = mix(c, mix(vec3(.42, .24, .34), vec3(1., .5, .33), az), w * .24);
+      vec2 sp = vec2(atan(d.x, d.z) * 90., d.y * 130.), si = floor(sp); float r = h21(si);
+      vec2 so = fract(sp) - .5 - (vec2(h21(si + 7.), h21(si + 19.)) - .5) * .6;
+      c += vec3(.8, .88, 1.) * step(.965, r) * smoothstep(.13, .0, length(so)) * smoothstep(.22, .6, d.y) * (.35 + .65 * h21(si + 3.)) * (1. - w);
+    }
+    float ridge = .010 + .034 * fbm(a * 5. + 11.) + .008 * vn(a * 40.);   // far islands
+    c = mix(c, skyBase(vec3(d.x, .02, d.z)) * vec3(.50, .50, .66), smoothstep(ridge + .0015, ridge - .0015, d.y) * smoothstep(.40, .55, vn(a * 2.3 + 4.)) * .85);
+    gl_FragColor = vec4(c, 9000.);
+  }` })));
+sky.renderOrder = -10;
+
+const tg = new THREE.BufferGeometry(); {
+  const p = new Float32Array(N * N * 3), ix = new Uint32Array((N - 1) * (N - 1) * 6); let k = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const o = (j * N + i) * 3; p[o] = i - HALF + .5; p[o + 2] = j - HALF + .5; }
+  for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) { const o = j * N + i; ix.set([o, o + N, o + 1, o + 1, o + N, o + N + 1], k); k += 6; }
+  tg.setAttribute('position', new THREE.BufferAttribute(p, 3)); tg.setIndex(new THREE.BufferAttribute(ix, 1));
+}
+const terrain = never(new THREE.Mesh(tg, opaque({
+  vertexShader: COMMON + /* glsl */`varying vec3 vW, vN; varying float vZ, vA;
+  float H(ivec2 c) { vec4 t = texelFetch(uLand, clamp(c, ivec2(0), ivec2(255)), 0); return t.r + t.g; }
+  void main() {
+    ivec2 c = ivec2(floor(position.xz + 128.)); float h = H(c);
+    vN = normalize(vec3(H(c - ivec2(1, 0)) - H(c + ivec2(1, 0)), 2., H(c - ivec2(0, 1)) - H(c + ivec2(0, 1))));
+    float around = (H(c + ivec2(4, 0)) + H(c - ivec2(4, 0)) + H(c + ivec2(0, 4)) + H(c - ivec2(0, 4)) + H(c + ivec2(3)) + H(c - ivec2(3)) + H(c + ivec2(3, -3)) + H(c + ivec2(-3, 3))) / 8.;
+    vA = clamp(1. - (around - h) * .30, .35, 1.35);        // gullies sit in shade, ridges stand clear
+    vW = vec3(position.x, h, position.z); vec4 mv = viewMatrix * vec4(vW, 1.); vZ = -mv.z; gl_Position = projectionMatrix * mv;
+  }`,
+  fragmentShader: COMMON + /* glsl */`varying vec3 vW, vN; varying float vZ, vA;
+  vec4 landAt(vec2 p) {
+    vec2 t = p + 127.5, i = floor(t + .5), f = t - i; vec4 s = vec4(0.);
+    vec3 wx = vec3(.5 * (.5 - f.x) * (.5 - f.x), .75 - f.x * f.x, .5 * (.5 + f.x) * (.5 + f.x)), wy = vec3(.5 * (.5 - f.y) * (.5 - f.y), .75 - f.y * f.y, .5 * (.5 + f.y) * (.5 + f.y));
+    for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++) s += texelFetch(uLand, clamp(ivec2(i) + ivec2(a - 1, b - 1), ivec2(0), ivec2(255)), 0) * wx[a] * wy[b];
+    return s;
+  }
+  void main() {
+    if (uMirror > .5 && vW.y < -.05) discard;
+    vec2 p = vW.xz; float r = length(p); vec2 dir = p / (r + .01);
+    vec2 wob = vec2(vn(p * .9), vn(p * .9 + 31.)) - .5;
+    vec4 L = landAt(p + wob * 1.3);
+    float grain = fbm(p * .55), fine = fbm(p * 2.3), rill = vn(dir * 26. + r * .03) * .6 + vn(dir * 61. - r * .05) * .4;
+    vec3 n = vN; float hot = smoothstep(.03, .25, L.g);
+    vec2 e = vec2(.35, 0.);
+    vec2 bump = vec2(fbm((p + e.xy) * 1.1) - fbm((p - e.xy) * 1.1), fbm((p + e.yx) * 1.1) - fbm((p - e.yx) * 1.1));
+    n = normalize(n - vec3(bump.x, 0., bump.y) * mix(1.5, .5, hot));
+    float up = vW.y + (grain - .47) * 14.;
+    vec3 alb = mix(vec3(.045, .062, .036), vec3(.155, .135, .125), smoothstep(5., 25., up));
+    alb = mix(alb, vec3(.20, .165, .145), smoothstep(.45, .8, rill) * smoothstep(12., 35., vW.y) * .7);
+    alb *= .62 + .8 * fine;
+    alb = mix(vec3(.085, .078, .075), alb, smoothstep(.5, 1.8, vW.y + grain));
+    float snow = smoothstep(.30, .62, L.a + (fine - .47) * .6 + (rill - .5) * .35 - (1. - vN.y) * .25);
+    alb = mix(alb, vec3(.70, .74, .82), snow);
+    alb = mix(alb, vec3(.030, .028, .032) * (.6 + fine), smoothstep(.05, .7, -L.a));
+    vec3 toV = vec3(0., 66., 0.) - vW; float D = length(toV); vec3 bv = uBolt.xyz - vW; float bd = length(bv);
+    vec3 c = mix(GRA, SKYA * 2., .5 + .5 * n.y) * vA;
+    c += SUNC * smoothstep(26., 84., vW.y) * max(0., dot(n, uSun)) * min(vA, 1.);
+    c += VENTC * uVent * 6. / (1. + D * D / 420.) * max(0., dot(n, toV / D) + .35) / 1.35;
+    c += VENTC * glowAt(p) * .85;
+    c += BOLTC * uBolt.w * 5. / (1. + bd * bd / 900.) * max(0., dot(n, bv / bd));
+    c *= alb;
+    // the crust breaks up and rides downhill with the flow; how bright it is comes only from the simulated temperature
+    vec2 fall = vN.xz / (length(vN.xz) + .02); float sp = 5. * L.b * length(vN.xz), a = fract(uTime * .22), b = fract(uTime * .22 + .5);
+    float k = mix(vn((p - fall * sp * a * 2.4) * 1.15) * .65 + vn((p - fall * sp * a * 2.4) * 3.1 + 9.) * .35,
+                  vn((p - fall * sp * b * 2.4) * 1.15 + 17.) * .65 + vn((p - fall * sp * b * 2.4) * 3.1 + 5.) * .35, abs(a * 2. - 1.));
+    float T = L.b * (.34 + .84 * pow(k, .85));
+    c = mix(c, c * .5, hot) + ramp(T) * mix(.55, 1., hot);
+    float fog = (1. - exp(-vZ * .0011 * exp(-vW.y / 35.))) * .6;
+    c = mix(c, skyBase(vec3((vW - cameraPosition).x, 12., (vW - cameraPosition).z) / vZ), fog);
+    gl_FragColor = vec4(c, vZ);
+  }` })));
+
+const wg = new THREE.CircleGeometry(4000, 96); wg.rotateX(-Math.PI / 2);
+const water = never(new THREE.Mesh(wg, opaque({
+  vertexShader: /* glsl */`uniform mat4 uMirrorM; varying vec3 vW; varying vec4 vR; varying float vZ;
+  void main() { vW = position; vR = uMirrorM * vec4(position, 1.); vec4 mv = viewMatrix * vec4(position, 1.); vZ = -mv.z; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: COMMON + /* glsl */`uniform sampler2D uMirrorTex; varying vec3 vW; varying vec4 vR; varying float vZ;
+  float waves(vec2 p) { return vn(p * .32 + uTime * vec2(.25, .4)) * .55 + vn(p * vec2(.75, 1.1) - uTime * vec2(.5, .2)) * .3 + vn(p * 2.3 + uTime * .8) * .15; }
+  void main() {
+    vec2 p = vW.xz, e = vec2(.25, 0.); float far = 1. / (1. + vZ * .006);
+    vec2 g = vec2(waves(p + e.xy) - waves(p - e.xy), waves(p + e.yx) - waves(p - e.yx)) * far;
+    vec3 v = normalize(cameraPosition - vW), n = normalize(vec3(-g.x * .5, 1., -g.y * .5));
+    vec2 uv = vR.xy / vR.w + vec2(g.x * .05, -abs(g.y) * .16 + g.y * .05);
+    vec3 refl = texture2D(uMirrorTex, clamp(uv, .002, .998)).rgb;
+    float F = .05 + .95 * pow(clamp(1. - dot(n, v), 0., 1.), 5.); F = mix(F, 1., .22);
+    vec3 c = vec3(.006, .014, .026) + min(refl, vec3(5.)) * F;
+    if (max(abs(p.x), abs(p.y)) < 127.) {
+      vec4 L = texelFetch(uLand, ivec2(p + 128.), 0); float dep = -(L.r + L.g);
+      float f = smoothstep(1.5, .0, dep + (waves(p * 2.) - .5) * 1.6) * smoothstep(.35, .7, vn(p * 1.7 + uTime * .3));
+      c += f * (SKYA * .55 + VENTC * glowAt(p) * .5);
+      c += VENTC * glowAt(p) * .035;
+    }
+    c += BOLTC * uBolt.w * .03;
+    c = mix(c, skyBase(vec3(-v.x, .01, -v.z)), 1. - exp(-vZ * .00055));
+    gl_FragColor = vec4(c, min(vZ, 8000.));
+  }` })));
+
+// glowing streaks: lava bombs, harbour lights and lightning are all short lines from a to b
+const SMAX = MAXB + 80 + 260, sg = new THREE.InstancedBufferGeometry();
+sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); sg.setIndex([0, 1, 2, 0, 2, 3]);
+const inst = (g, name, max) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
+const sA = inst(sg, 'sA', SMAX), sB = inst(sg, 'sB', SMAX), sC = inst(sg, 'sC', SMAX);
+const streaks = never(new THREE.Mesh(sg, opaque({
+  vertexShader: /* glsl */`attribute vec4 sA, sB, sC; varying vec3 vC; varying vec2 vQ; varying float vZ, vL;
+  void main() {
+    vec3 a = (viewMatrix * vec4(sA.xyz, 1.)).xyz, b = (viewMatrix * vec4(sB.xyz, 1.)).xyz; vec2 d = b.xy - a.xy; float l = length(d);
+    d = l > 1e-3 ? d / l : vec2(0., 1.); float w = max(sA.w, -a.z * .0011), t = position.x * .5 + .5;
+    vec3 p = mix(a, b, t); p.xy += d * position.x * w + vec2(-d.y, d.x) * position.y * w;
+    vQ = vec2(position.x * (l * .5 + w) / w, position.y); vL = l * .5 / w; vC = sC.rgb; vZ = -p.z; gl_Position = projectionMatrix * vec4(p, 1.);
+  }`,
+  fragmentShader: /* glsl */`varying vec3 vC; varying vec2 vQ; varying float vZ, vL;
+  void main() { float d = length(vec2(max(0., abs(vQ.x) - vL), vQ.y)); if (d > 1.) discard; gl_FragColor = vec4(vC * (1.15 - .5 * d), vZ); }` })));
+
+// ash and steam
+const pg = new THREE.InstancedBufferGeometry(); pg.setAttribute('position', sg.getAttribute('position')); pg.setIndex([0, 1, 2, 0, 2, 3]);
+const pA = inst(pg, 'pA', MAXP), pB = inst(pg, 'pB', MAXP), pC = inst(pg, 'pC', MAXP);
+const smoke = never(new THREE.Mesh(pg, new THREE.ShaderMaterial({
+  uniforms: U, transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide,
+  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  vertexShader: COMMON + /* glsl */`attribute vec4 pA, pB, pC;     // pA place + size, pB turn, tile, cover, heat, pC sun, sky, crater light, steam?
+  varying vec2 vU, vT; varying vec4 vB, vC; varying vec3 vSun, vVent, vBolt, vUp, vSunC; varying vec2 vRot; varying float vZ, vR, vG;
+  void main() {
+    vec4 c = viewMatrix * vec4(pA.xyz, 1.); vR = pA.w; vZ = -c.z; float s = sin(pB.x), k = cos(pB.x);
+    vU = vec2(k * position.x + s * position.y, -s * position.x + k * position.y); vRot = vec2(k, s);
+    vT = vec2(mod(pB.y, 4.), floor(pB.y / 4.)); vB = pB; vC = pC; mat3 V = mat3(viewMatrix);
+    vSun = V * uSun; vUp = V * vec3(0., 1., 0.); vSunC = SUNC * pC.x * mix(.06, 1., smoothstep(70., 125., pA.y));
+    vec3 v = vec3(0., 60., 0.) - pA.xyz; float d = length(v) + .01; vVent = V * (v / d) * uVent * 9. / (1. + d * d / 260.) * pC.z;
+    v = uBolt.xyz - pA.xyz; d = length(v) + .01; vBolt = V * (v / d) * uBolt.w * 2.6 / (1. + d * d / 420.);
+    vG = glowAt(pA.xz) * exp(-max(0., pA.y) / 16.) * .8;
+    c.xy += position.xy * pA.w * 1.18; gl_Position = projectionMatrix * c;
+  }`,
+  fragmentShader: COMMON + /* glsl */`uniform sampler2D uPuff, uScene; uniform vec2 uRes;
+  varying vec2 vU, vT; varying vec4 vB, vC; varying vec3 vSun, vVent, vBolt, vUp, vSunC; varying vec2 vRot; varying float vZ, vR, vG;
+  void main() {
+    if (abs(vU.x) > .985 || abs(vU.y) > .985) discard;
+    vec4 t = texture2D(uPuff, (vT + vU * .5 + .5) / vec2(4., 2.));
+    float al = t.a * vB.z * smoothstep(6., 30., vZ);
+    if (uMirror < .5) al *= clamp((texture2D(uScene, gl_FragCoord.xy / uRes).a - vZ + t.b * vR * .4) / (vR * .5 + .5), 0., 1.);
+    if (al < .004) discard;
+    vec2 m = t.rg * 2. - 1.; vec3 n = vec3(vRot.x * m.x - vRot.y * m.y, vRot.y * m.x + vRot.x * m.y, 0.); n.z = sqrt(max(.05, 1. - dot(n.xy, n.xy)));
+    float up = dot(n, vUp), ao = mix(.38, 1.08, smoothstep(.25, .85, t.b));
+    float vl = length(vVent), bl = length(vBolt);
+    vec3 light = mix(GRA, SKYA, .5 + .5 * up) * mix(.25, 1., vC.y);
+    light += vSunC * max(0., (dot(n, vSun) + .18) / 1.18);
+    light += VENTC * vl * pow(max(0., (dot(n, vVent / (vl + 1e-5)) + .45) / 1.45), 1.4);
+    light += BOLTC * bl * max(0., (dot(n, vBolt / (bl + 1e-5)) + .4) / 1.4);
+    light += VENTC * vG * max(0., .6 - .4 * up);
+    vec3 c = mix(vec3(.20, .187, .187), vec3(.62, .62, .65), vC.w) * ao * light + ramp(vB.w * (1.12 - .55 * t.b)) * vB.w;
+    gl_FragColor = vec4(c * al, al);
+  }` })));
+
+const world = new THREE.Scene(), air = new THREE.Scene(); world.matrixAutoUpdate = air.matrixAutoUpdate = false;
+world.add(sky, terrain, water, streaks); air.add(smoke);
+
+const join = new THREE.ShaderMaterial({
+  uniforms: U, depthTest: false, depthWrite: false,
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+  fragmentShader: /* glsl */`uniform sampler2D uScene, uSmoke; uniform float uTime; varying vec2 vUv;
+  void main() {
+    vec4 s = texture2D(uSmoke, vUv); vec3 c = texture2D(uScene, vUv).rgb * (1. - clamp(s.a, 0., 1.)) + s.rgb;
+    vec2 q = vUv - .5; c *= 1. - dot(q, q) * .55;
+    float g = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61., vec2(12.9898, 78.233))) * 43758.5453) - .5;
+    gl_FragColor = vec4(max(vec3(0.), c * (1. + g * .035) + g * .0015), 1.);
+  }` });
+const composer = new EffectComposer(renderer), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .42, .62, 1.0);
+composer.addPass(new ShaderPass(join)); composer.addPass(bloom); composer.addPass(new OutputPass());
+
+// ---------------------------------------------------------------- camera
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enablePan = false; controls.enableDamping = true; controls.minPolarAngle = .75; controls.maxPolarAngle = 1.84; controls.minDistance = 120;
+controls.target.set(7, 78, 0);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; let touched = false; controls.addEventListener('start', () => { touched = true; });
+let dist = 285, quality = Math.min(devicePixelRatio || 1, 1.75);
+function place(a) { const y = 16 - 78, h = Math.sqrt(dist * dist - y * y); camera.position.set(7 + Math.sin(a) * h, 16, Math.cos(a) * h); }
+function resize() {
+  const w = innerWidth, h = innerHeight, q = quality; camera.aspect = w / h; camera.updateProjectionMatrix();
+  dist = 285 * clamp(1.42 / camera.aspect, 1, 2.3); controls.maxDistance = dist * 1.5; if (!touched) place(-.14);
+  renderer.setPixelRatio(q); renderer.setSize(w, h, false); composer.setPixelRatio(q); composer.setSize(w, h);
+  const W = Math.max(2, w * q | 0), H = Math.max(2, h * q | 0), k = q > 1 ? .6 : .8;
+  sceneRT.setSize(W, H); smokeRT.setSize(Math.max(2, W * k | 0), Math.max(2, H * k | 0)); mirrorRT.setSize(Math.max(2, W * .5 | 0), Math.max(2, H * .5 | 0)); U.uRes.value.set(smokeRT.width, smokeRT.height);
+}
+
+// ---------------------------------------------------------------- live state to the graphics card
+let glowTmp = new Float32Array(4096), glowNew = new Float32Array(4096);
+function sendLand() {
+  for (let o = 0, q = 0; o < N * N; o++, q += 4) { land[q] = rock[o]; land[q + 1] = lava[o]; land[q + 2] = temp[o]; land[q + 3] = skin[o]; }
+  landTex.needsUpdate = true;
+  let a = glowNew, b = glowTmp; a.fill(0);
+  for (let o = 0; o < N * N; o++) if (lava[o] > .02) { const t = temp[o]; a[((o / N | 0) >> 2) * 64 + ((o % N) >> 2)] += t * t * t / 16; }
+  for (let k = 0; k < 4; k++) {
+    for (let j = 1; j < 63; j++) for (let i = 1; i < 63; i++) { const o = j * 64 + i; b[o] = (a[o] * 4 + (a[o - 1] + a[o + 1] + a[o - 64] + a[o + 64]) * 2 + a[o - 65] + a[o - 63] + a[o + 63] + a[o + 65]) / 16; }
+    [a, b] = [b, a];
+  }
+  for (let o = 0; o < 4096; o++) glow[o] = Math.min(255, Math.sqrt(a[o]) * 255); glowTex.needsUpdate = true;
+}
+const order = new Uint16Array(MAXP), key = new Float32Array(MAXP), fwd = new THREE.Vector3();
+function sendAsh() {
+  camera.getWorldDirection(fwd); const n = P.n;
+  for (let i = 0; i < n; i++) { order[i] = i; key[i] = P.x[i] * fwd.x + P.y[i] * fwd.y + P.z[i] * fwd.z; }
+  order.subarray(0, n).sort((a, b) => key[b] - key[a]);
+  const A = pA.array, B4 = pB.array, C = pC.array;
+  for (let k = 0, q = 0; k < n; k++, q += 4) {
+    const i = order[k];
+    A[q] = P.x[i]; A[q + 1] = P.y[i]; A[q + 2] = P.z[i]; A[q + 3] = P.r[i];
+    B4[q] = P.rot[i]; B4[q + 1] = P.tile[i]; B4[q + 2] = P.al[i]; B4[q + 3] = P.kind[i] ? 0 : sstep(1.75, 3, P.T[i]);
+    C[q] = P.sv[i]; C[q + 1] = P.kv[i]; C[q + 2] = P.vv[i]; C[q + 3] = P.kind[i];
+  }
+  pg.instanceCount = n; pA.needsUpdate = pB.needsUpdate = pC.needsUpdate = true;
+}
+let boltPath = [], boltAge = 9;
+function strike(b) {                          // the simulation picks when and between which two puffs; this only draws the fork
+  boltPath = []; boltAge = 0;
+  const cam = camera.position, near = p => { const v = new THREE.Vector3(...p), d = cam.clone().sub(v).normalize(); return v.addScaledVector(d, b.r * 1.1 + 7); };
+  const fork = (p, q, w, depth) => {
+    let pts = [p, q];
+    for (let k = 0; k < 5; k++) { const out = [pts[0]]; for (let i = 1; i < pts.length; i++) { const l = pts[i].distanceTo(pts[i - 1]) * .2; out.push(pts[i].clone().add(pts[i - 1]).multiplyScalar(.5).add(new THREE.Vector3(gauss() * l, gauss() * l, gauss() * l * .4)), pts[i]); } pts = out; }
+    for (let i = 1; i < pts.length; i++) boltPath.push([pts[i - 1], pts[i], w]);
+    if (depth) for (let k = 0; k < 3; k++) { const s = pts[4 + rnd() * 22 | 0], d = q.clone().sub(p).multiplyScalar(.2 + .3 * rnd()); d.x += gauss() * 14; d.y += gauss() * 14; fork(s, s.clone().add(d), w * .55, 0); }
+  };
+  const p = near(b.a), q = near(b.b); fork(p, q, .3, 1); U.uBolt.value.set((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2, 0);
+}
+function sendStreaks() {
+  let n = 0; const A = sA.array, E = sB.array, C = sC.array;
+  const put = (ax, ay, az, bx, by, bz, w, r, g, b) => { if (n >= SMAX) return; const q = n++ * 4; A[q] = ax; A[q + 1] = ay; A[q + 2] = az; A[q + 3] = w; E[q] = bx; E[q + 1] = by; E[q + 2] = bz; C[q] = r; C[q + 1] = g; C[q + 2] = b; };
+  for (let i = 0; i < B.n; i++) { const T = B.T[i], k = .055; put(B.x[i], B.y[i], B.z[i], B.x[i] - B.vx[i] * k, B.y[i] - B.vy[i] * k, B.z[i] - B.vz[i] * k, B.s[i], 3.4 * sstep(.1, .75, T), 1.5 * sstep(.35, 1.05, T) ** 1.6, .35 * sstep(.7, 1.1, T)); }
+  for (const h of homes) if (h.on) { const y = groundAt(h.x, h.z) + .5; put(h.x, y, h.z, h.x, y + .1, h.z, .2, 1.9 * h.b, 1.05 * h.b, .42 * h.b); }
+  const f = U.uBolt.value.w; if (f > .03) for (const [a, b, w] of boltPath) put(a.x, a.y, a.z, b.x, b.y, b.z, w, 5 * f, 5.4 * f, 8 * f);
+  sg.instanceCount = n; sA.needsUpdate = sB.needsUpdate = sC.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- readouts, all taken from the running state
+const $ = id => document.getElementById(id), slider = $('g');
+slider.addEventListener('input', () => { S.gas = +slider.value; $('gv').textContent = S.gas.toFixed(1) + ' %'; });
+let hudT = 0;
+function hud(dt) {
+  if ((hudT -= dt) > 0) return; hudT = .15;
+  $('state').textContent = S.open ? 'Erupting, pressure' : 'Sealed, pressure rising'; $('fill').style.width = Math.min(100, S.P / 15 * 100) + '%';
+  $('plug').style.left = Math.min(100, S.plug / 15 * 100) + '%'; $('plug').style.opacity = S.open ? 0 : 1;
+  $('top').textContent = S.columnTop > 30 ? (S.columnTop * METRES / 1000).toFixed(1) + ' km up' : 'no ash';
+  $('out').textContent = (S.erupted * METRES ** 3 / 1e6).toFixed(1) + ' million m³'; $('land').textContent = (S.newLand * METRES * METRES / 1e4).toFixed(1) + ' hectares';
+}
+
+// ---------------------------------------------------------------- run
+warmUp(); resize(); addEventListener('resize', resize);
+let last = performance.now(), slow = 0, seen = 0; const look3 = new THREE.Vector3();
+function frame(now) {
+  const raw = Math.max(0, (now - last) / 1000), dt = Math.min(raw, .2); last = now;
+  if (seen++ > 20) { slow = slow * .95 + raw * .05; if (slow > .036 && quality > .6) { quality = Math.max(.6, quality * .8); slow = 0; seen = -20; resize(); } }
+  const e = camera.matrixWorld.elements, el = Math.hypot(e[0], e[2]) || 1; S.right[0] = e[0] / el; S.right[1] = e[2] / el;
+  const steps = Math.ceil(dt / .034); for (let k = 0; k < steps; k++) { step(dt / steps); if (S.bolt) strike(S.bolt); }
+  if (!touched && !calm) place(-.14 + Math.sin(S.time * .045) * .2);
+  controls.update(); if (camera.position.y < 5) { camera.position.y = 5; camera.lookAt(controls.target); }
+  camera.updateMatrixWorld();
+
+  const t = S.time; U.uTime.value = t; boltAge += dt;
+  U.uBolt.value.w = boltAge < .42 ? Math.exp(-boltAge * 9) + .8 * Math.exp(-(((boltAge - .17) * 28) ** 2)) : 0;
+  U.uVent.value = (clamp(S.flux * 2.2, 0, 1.3) + .25 * temp[HALF * N + HALF]) * (.93 + .09 * Math.sin(t * 9.1) * Math.sin(t * 5.3) + .05 * Math.sin(t * 23));
+  sendLand(); sendAsh(); sendStreaks(); hud(raw);
+
+  // the sea is a true mirror: the same scene seen from below the surface
+  const m = mirror; m.projectionMatrix.copy(camera.projectionMatrix); m.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+  m.position.set(camera.position.x, -camera.position.y, camera.position.z); camera.getWorldDirection(look3);
+  m.up.set(e[4], -e[5], e[6]); m.lookAt(m.position.x + look3.x, m.position.y - look3.y, m.position.z + look3.z); m.updateMatrixWorld();
+  U.uMirrorM.value.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
+  renderer.autoClear = true; renderer.setClearColor(0, 0);
+  U.uMirror.value = 1; water.visible = false; U.uMirrorTex.value = U.uScene.value = null;
+  renderer.setRenderTarget(mirrorRT); renderer.render(world, m); renderer.autoClear = false; renderer.render(air, m); renderer.autoClear = true;
+  U.uMirror.value = 0; water.visible = true; U.uMirrorTex.value = mirrorRT.texture;
+  renderer.setRenderTarget(sceneRT); renderer.render(world, camera);
+  U.uScene.value = sceneRT.texture; renderer.setRenderTarget(smokeRT); renderer.render(air, camera);
+  renderer.setRenderTarget(null); composer.render(dt);
+  window.running = true;
+}
+renderer.setAnimationLoop(frame);
+
+</script>
+</body>
+</html>
