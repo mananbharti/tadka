@@ -102,6 +102,6 @@ An upgraded build takes longer and uses more of your limits, because it checks i
 
 The most useful thing you can send is a pair: the same idea built with and without Tadka, **especially when the plain one wins**. [How to send one](CONTRIBUTING.md).
 
-Made by [Manan Bharti](https://github.com/mananbharti), a first-year computer science diploma student in Patiala, India. If Tadka improved something you built, a star helps the next person find it.
+Made by [Manan Bharti](https://github.com/mananbharti), a computer science student in India. If Tadka improved something you built, a star helps the next person find it.
 
 [MIT](LICENSE). Lesson, map and city data credits are in [CREDITS.md](CREDITS.md).
